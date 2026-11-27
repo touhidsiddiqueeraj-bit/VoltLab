@@ -78,9 +78,9 @@ jobs:
               ;;
           esac
 
-      - name: Install Xvfb for Linux headless Electron smoke test
+      - name: Ensure Xvfb for Linux headless Electron smoke test
         if: matrix.platform == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+        run: command -v xvfb-run >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb)
 
       - name: Run packaged Linux Electron smoke test & verify staged MCP path
         if: matrix.platform == 'linux'
@@ -89,7 +89,7 @@ jobs:
           set -euo pipefail
           CFG_DIR="$(mktemp -d)"
           trap 'rm -rf "$CFG_DIR"' EXIT
-          XDG_CONFIG_HOME="$CFG_DIR" xvfb-run -a dist/linux-unpacked/voltlab --smoke
+          XDG_CONFIG_HOME="$CFG_DIR" xvfb-run -a dist/linux-unpacked/voltlab --no-sandbox --smoke
           find "$CFG_DIR" -path '*/mcp/server.mjs' | grep -q .
 
       - name: Archive unpackaged CI bundle
@@ -97,7 +97,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tar -czf "${{ runner.temp }}/voltlab-${{ matrix.platform }}-unpacked.tar.gz" \
+          mkdir -p out
+          tar -czf "out/voltlab-${{ matrix.platform }}-unpacked.tar.gz" \
             --exclude='builder-*.yml' --exclude='builder-*.yaml' -C dist .
 
       - name: Upload unpackaged CI artifact
@@ -105,7 +106,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: voltlab-ci-${{ matrix.platform }}
-          path: ${{ runner.temp }}/voltlab-*-unpacked.tar.gz
+          path: out/voltlab-*-unpacked.tar.gz
           if-no-files-found: error
           retention-days: ${{ inputs.retention_days }}
 
