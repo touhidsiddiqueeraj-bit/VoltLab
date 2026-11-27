@@ -106,6 +106,22 @@ test('elevator: overload trip kills both directions', () => {
   e.pressButton('S2', false);
 });
 
+test('elevator: automatic top and bottom limit switches stop the hoist at travel ends', () => {
+  const e = load('elevator-2floor');
+  e.pressButton('S1');
+  e.step(0.2);
+  e.pressButton('S1', false);
+  e.advance(8);
+  assert.equal(st(e, 'S3').pressed, true, 'top limit S3 automatically engaged at top floor');
+  assert.equal(st(e, 'KM1').energized, false, 'KM1 dropped by top limit');
+  e.pressButton('S2');
+  e.step(0.2);
+  e.pressButton('S2', false);
+  e.advance(14);
+  assert.equal(st(e, 'S4').pressed, true, 'bottom limit S4 automatically engaged at bottom floor');
+  assert.equal(st(e, 'KM2').energized, false, 'KM2 dropped by bottom limit');
+});
+
 // ---------------- timer-sequence ----------------
 
 test('timer: first motor starts immediately, second after the delay', () => {

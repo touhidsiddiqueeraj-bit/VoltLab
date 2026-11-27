@@ -33,6 +33,10 @@ Then register the stdio bridge:
 - `tools/list` serves the catalog **verbatim from `sim/api.js`** — the app UI can show
   you the same list at `GET /api/tools`, and the toolbar **MCP** button shows the
   connection status plus this client config, ready to copy.
+- Packaged desktop builds automatically stage `mcp/server.mjs` inside your OS `userData`
+  directory (`~/.config/voltlab/mcp/server.mjs`, `%APPDATA%\voltlab\mcp\server.mjs`, or
+  `~/Library/Application Support/voltlab/mcp/server.mjs`), while source checkouts point to
+  their actual install directory (overridable via `VOLTLAB_MCP_SCRIPT`).
 - Every tool result is JSON with `ok: true/false` (errors carry an `error` message).
 
 ## The tools

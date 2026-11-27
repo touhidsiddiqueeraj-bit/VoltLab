@@ -12,6 +12,7 @@ const svg = $('#canvas');
 
 const ui = {
   selected: null,
+  selectedWire: null,  // {from, to}
   pendingTerm: null,   // first terminal clicked when wiring
   placing: null,       // palette type being placed
   dragging: null,      // {id, dx, dy}
@@ -90,11 +91,15 @@ function handleExportRequest({ kind, name }) {
   }
 }
 
+let lastCircuit = null;
 function updateStatus(s) {
   updateMimic(s);
   $('#st-circuit').textContent = s.circuit;
   const sel = $('#circuit-select');
-  if (s.circuit && sel.value !== s.circuit && [...sel.options].some(o => o.value === s.circuit)) sel.value = s.circuit;
+  if (s.circuit && s.circuit !== lastCircuit) {
+    lastCircuit = s.circuit;
+    if ([...sel.options].some(o => o.value === s.circuit)) sel.value = s.circuit;
+  }
   $('#st-time').textContent = `t = ${s.t.toFixed(1)} s`;
   $('#st-run').textContent = s.running ? 'running' : 'paused';
   $('#st-count').textContent = `${s.components.length} comps · ${s.wires.length} wires`;
@@ -125,6 +130,7 @@ function mimicRole(c) {
 function updateMimic(s) {
   const rel = s.components.filter(c =>
     c.type === 'pushbutton_no' || c.type === 'pushbutton_nc' || c.type === 'motor3' ||
+    c.type === 'selector2' || c.type === 'selector3' || c.type === 'overload' ||
     c.type === 'estop' || c.type === 'pedal' || c.type === 'brake' || c.type === 'vfd' ||
     c.type === 'floorselector' || c.type === 'floordisplay' || c.type === 'cam10');
   const sig = rel.map(c => `${c.id}:${c.type}:${c.label}:${c.type === 'floorselector' ? (c.params.floors ?? 10) : ''}`).join('|');
@@ -134,12 +140,27 @@ function updateMimic(s) {
     const btns = rel.filter(c => c.type === 'pushbutton_no' || c.type === 'pushbutton_nc');
     const motors = byType('motor3');
 
-    $('#mimic-buttons').innerHTML = btns.map(c => `
+    const btnGrid = $('#mimic-buttons');
+    btnGrid.classList.toggle('compact', btns.length > 6);
+    $('#mg-buttons').hidden = btns.length === 0;
+    btnGrid.innerHTML = btns.map(c => `
       <div class="mimic-btn-wrap">
         <button class="mimic-btn ${c.type === 'pushbutton_nc' ? 'nc' : 'no'}" data-mimic="${c.id}"
-                aria-label="hold ${escapeHtml(c.label)}"><span>${c.id}</span></button>
+                title="${escapeHtml(c.label)}" aria-label="hold ${escapeHtml(c.label)}"><span>${c.id}</span></button>
         <span class="mimic-cap" title="${escapeHtml(c.label)}">${escapeHtml(mimicRole(c))}</span>
-      </div>`).join('') || '<span class="mimic-empty">no push buttons</span>';
+      </div>`).join('');
+
+    const sels = [...byType('selector2'), ...byType('selector3')];
+    $('#mg-selectors').hidden = sels.length === 0;
+    $('#mimic-selectors').innerHTML = sels.map(c => {
+      const opts = c.type === 'selector3' ? [['0', '0'], ['1', 'I'], ['2', 'II']] : [['0', '0'], ['1', 'I']];
+      return `<div class="mimic-sel-wrap">
+        <div class="mimic-seg" role="group" aria-label="${escapeHtml(c.label)}">
+          ${opts.map(([v, lbl]) => `<button data-msel="${c.id}:${v}">${lbl}</button>`).join('')}
+        </div>
+        <span class="mimic-cap" title="${escapeHtml(c.label)}">${escapeHtml(c.label)}</span>
+      </div>`;
+    }).join('');
 
     const estops = byType('estop');
     $('#mg-estop').hidden = estops.length === 0;
@@ -177,15 +198,16 @@ function updateMimic(s) {
         </div>`;
     }
     if (fsel) {
-      elevHtml += `<div class="car-calls">` + Array.from({ length: floors }, (_, i) => i + 1).map(f => `
-          <button class="car-call" data-carcall="${fsel.id}:${f}">${f}</button>`).join('') + `</div>`;
+      elevHtml += `<div class="car-bank">
+        <div class="car-bank-head"><span>Car calls</span><button class="car-clear-btn" data-carclear="${fsel.id}" title="Clear all car calls">Clear</button></div>
+        <div class="car-calls">` + Array.from({ length: floors }, (_, i) => i + 1).map(f => `
+          <button class="car-call" data-carcall="${fsel.id}:${f}">${f}</button>`).join('') + `</div></div>`;
     }
     if (cam) {
-      // simulate the hoist: move the car position (kept alongside real car calls,
-      // because something still has to advance the floor cam between floors)
-      elevHtml += `<div class="car-calls demo">` + Array.from({ length: floors }, (_, i) => i + 1).map(f => `
-          <button class="car-call demo" data-carmove="${cam.id}:${f}" title="move the car to floor ${f} (demo)">${f}</button>`).join('')
-        + `<span class="car-note">move car</span></div>`;
+      elevHtml += `<div class="car-bank">
+        <div class="car-bank-head"><span class="car-note">Cam pos</span></div>
+        <div class="car-calls demo">` + Array.from({ length: floors }, (_, i) => i + 1).map(f => `
+          <button class="car-call demo" data-carmove="${cam.id}:${f}" title="Jump car cam to floor ${f}">${f}</button>`).join('') + `</div></div>`;
     }
     $('#mimic-elevator').innerHTML = elevHtml;
 
@@ -211,10 +233,19 @@ function updateMimic(s) {
     $('#mimic-panel').hidden = rel.length === 0;
   }
 
+  const trippedOls = s.components.filter(c => c.type === 'overload' && c.state.tripped);
+  $('#mg-overloads').hidden = trippedOls.length === 0;
+  $('#mimic-overloads').innerHTML = trippedOls.map(c =>
+    `<button class="mimic-trip-btn" data-mreset="${c.id}">⚡ ${escapeHtml(c.label)} TRIPPED · Reset</button>`).join('');
+
   for (const c of s.components) {
     if (c.type === 'pushbutton_no' || c.type === 'pushbutton_nc') {
       const el = document.querySelector(`[data-mimic="${c.id}"]`);
       if (el) el.classList.toggle('pressed', !!c.state.pressed);
+    } else if (c.type === 'selector2' || c.type === 'selector3') {
+      document.querySelectorAll(`[data-msel^="${c.id}:"]`).forEach(b => {
+        b.classList.toggle('on', b.dataset.msel.split(':')[1] === String(c.state.pos ?? '0'));
+      });
     } else if (c.type === 'estop') {
       const el = document.querySelector(`[data-mestop="${c.id}"]`);
       if (el) el.classList.toggle('tripped', !!c.state.pressed);
@@ -305,9 +336,10 @@ function updateMimic(s) {
   // ---- car call buttons ----
   const fsel = s.components.find(c => c.type === 'floorselector');
   if (fsel) {
+    const activeCalls = Array.isArray(fsel.state.calls) ? fsel.state.calls : (fsel.state.floor ? [fsel.state.floor] : []);
     document.querySelectorAll('[data-carcall]').forEach(b => {
       const f = Number(b.dataset.carcall.split(':')[1]);
-      b.classList.toggle('lit', fsel.state.floor === f);
+      b.classList.toggle('lit', activeCalls.includes(f));
     });
   }
   const cam2 = s.components.find(c => c.type === 'cam10');
@@ -344,13 +376,26 @@ function toggleEstop(id) {
   cmd('set_switch', { id, closed: !!c.state.pressed }); // pressed → release (closed)
 }
 $('#mimic-panel').addEventListener('click', (e) => {
+  const selBtn = e.target.closest?.('[data-msel]');
+  if (selBtn) {
+    const [id, pos] = selBtn.dataset.msel.split(':');
+    cmd('set_selector', { id, position: pos });
+    return;
+  }
+  const rstBtn = e.target.closest?.('[data-mreset]');
+  if (rstBtn) {
+    cmd('reset_overload', { id: rstBtn.dataset.mreset });
+    return;
+  }
   const stop = e.target.closest?.('[data-mestop]');
   if (stop) { toggleEstop(stop.dataset.mestop); return; }
+  const clr = e.target.closest?.('[data-carclear]');
+  if (clr) { cmd('set_floor', { id: clr.dataset.carclear, floor: 0 }); return; }
   const call = e.target.closest?.('[data-carcall]');
   if (call) {
     const [id, f] = call.dataset.carcall.split(':');
     const c = ui.snapshot?.components.find(x => x.id === id);
-    if (c) cmd('set_floor', { id, floor: c.state.floor === Number(f) ? 0 : Number(f) }); // toggle
+    if (c) cmd('set_floor', { id, floor: Number(f), toggle: true });
     return;
   }
   const move = e.target.closest?.('[data-carmove]');
@@ -429,8 +474,8 @@ $('#log-drawer').addEventListener('toggle', () => {
 
 const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
-// exposed for agent-driven exports via evaluate()
-window.__voltlab = { recordDemo, buildReport, snapshot: () => ui.snapshot };
+// exposed for agent-driven exports & tutorial via evaluate()
+window.__voltlab = { recordDemo, buildReport, snapshot: () => ui.snapshot, call: cmd };
 
 // ---------- render loop ----------
 function renderNow() {
@@ -502,10 +547,50 @@ function cancelPlace() {
 }
 
 // ---------- inspector ----------
+let inspTargetSig = null;
+
 function renderInspector() {
   const s = ui.snapshot;
   const body = $('#inspector-body');
+
+  if (s && ui.selectedWire) {
+    const w = s.wires.find(x =>
+      (x.from === ui.selectedWire.from && x.to === ui.selectedWire.to) ||
+      (x.from === ui.selectedWire.to && x.to === ui.selectedWire.from));
+    if (!w) { ui.selectedWire = null; inspTargetSig = null; return renderInspector(); }
+    const net = (s.nets || []).find(n => n.id === w.netA);
+    const phases = net?.phases?.length ? net.phases.join(', ') : 'de-energized';
+    const sig = `wire:${w.from}-${w.to}`;
+    if (inspTargetSig !== sig) {
+      inspTargetSig = sig;
+      body.className = '';
+      body.innerHTML = `
+        <div class="insp-title">Wire</div>
+        <div class="insp-type">${escapeHtml(w.from)} ↔ ${escapeHtml(w.to)}</div>
+        <div class="kv" data-insp-kv></div>
+        <div class="insp-actions">
+          <button data-act="delwire" style="color:var(--bad-text)">Disconnect</button>
+        </div>`;
+      body.querySelector('[data-act="delwire"]').onclick = () => {
+        const target = ui.selectedWire;
+        ui.selectedWire = null;
+        cmd('disconnect', target);
+        renderNow();
+      };
+    }
+    const kvEl = body.querySelector('[data-insp-kv]');
+    if (kvEl) {
+      kvEl.innerHTML = `
+        <span class="k">from</span><span class="v">${escapeHtml(w.from)}</span>
+        <span class="k">to</span><span class="v">${escapeHtml(w.to)}</span>
+        <span class="k">net</span><span class="v">${escapeHtml(w.netA || '—')}</span>
+        <span class="k">status</span><span class="v ${w.hot ? 'on' : 'off'}">${escapeHtml(phases)}</span>`;
+    }
+    return;
+  }
+
   if (!s || !ui.selected) {
+    inspTargetSig = null;
     // circuit overview instead of a dead panel
     body.className = 'empty';
     if (s && s.components.length) {
@@ -522,7 +607,7 @@ function renderInspector() {
             <span class="k">motors</span><span class="v">${motors.length ? `${running.length}/${motors.length} running` : 'none'}</span>
             <span class="k">faults</span><span class="v ${faults.length ? 'fault' : 'off'}">${faults.length ? faults.join(', ') : 'none'}</span>
           </div>
-          <p class="insp-tip">Click a component to inspect and edit it.</p>
+          <p class="insp-tip">Click a component or wire to inspect and edit it.</p>
         </div>`;
     } else {
       body.innerHTML = 'Nothing selected.<br>Click a component on the canvas.';
@@ -530,73 +615,136 @@ function renderInspector() {
     return;
   }
   const c = s.components.find(x => x.id === ui.selected);
-  if (!c) { ui.selected = null; return; }
+  if (!c) { ui.selected = null; inspTargetSig = null; return renderInspector(); }
   body.className = '';
   const spec = DEVICE_TYPES[c.type];
+  const compWires = s.wires.filter(w => w.from.startsWith(`${c.id}.`) || w.to.startsWith(`${c.id}.`));
+  const actionSig = [
+    c.state.pressed, c.state.closed, c.state.pos, c.state.tripped,
+    compWires.map(w => `${w.from}-${w.to}`).join(',')
+  ].join('|');
+  const fullSig = `comp:${c.id}:${c.type}`;
+
+  // Rebuild the inspector skeleton only when the selected component changes so
+  // live 10 Hz updates never steal focus from parameter inputs.
+  if (inspTargetSig !== fullSig) {
+    inspTargetSig = fullSig;
+    const params = Object.entries(spec.params || {}).map(([k, p]) => {
+      const isId = p.unit === 'id';
+      return `<div class="param-row">
+         <label title="${escapeHtml(p.desc || '')}">${k}</label>
+         <input type="${isId ? 'text' : 'number'}" ${isId ? '' : 'step="any"'} value="${escapeHtml(c.params[k] ?? '')}" data-param="${k}" data-comp="${c.id}" data-unit="${p.unit || ''}">
+         <span class="unit">${p.unit || ''}</span>
+       </div>`;
+    }).join('');
+    body.innerHTML = `
+      <div class="insp-title">${escapeHtml(c.label)}</div>
+      <div class="insp-type">${spec.label} · id ${c.id}</div>
+      ${c.type === 'overload' ? `<div class="thermal-bar"><div data-insp-thermal style="width:0%"></div></div>` : ''}
+      <div class="kv" data-insp-kv></div>
+      ${params ? `<h2 style="margin-top:0">Parameters</h2>${params}` : ''}
+      <div class="insp-actions" data-insp-actions></div>
+      <div class="insp-wires" data-insp-wires-box></div>`;
+
+    body.querySelectorAll('input[data-param]').forEach(inp => {
+      inp.onchange = () => {
+        const val = inp.dataset.unit === 'id' ? inp.value.trim() : Number(inp.value);
+        cmd('set_param', { id: inp.dataset.comp, param: inp.dataset.param, value: val });
+      };
+    });
+  }
+
+  // Update live state key/value rows in place
   const stateRows = Object.entries(c.state).map(([k, v]) => {
     let cls = typeof v === 'boolean' ? (v ? 'on' : 'off') : '';
-    let val = typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v);
+    let val = typeof v === 'boolean' ? (v ? 'true' : 'false') : Array.isArray(v) ? (v.length ? v.join(', ') : '—') : String(v);
     if (k === 'tripped' && v) cls = 'fault';
     if (k === 'blown' && Array.isArray(v) && v.some(x => x)) cls = 'fault';
-    if (k === 'dir' && c.type === 'motor3') val = v > 0 ? 'forward' : v < 0 ? 'reverse' : '—';
+    if (k === 'dir' && (c.type === 'motor3' || c.type === 'vfd')) val = v > 0 ? 'forward' : v < 0 ? 'reverse' : '—';
     return `<span class="k">${k}</span><span class="v ${cls}">${escapeHtml(val)}</span>`;
   }).join('');
-  const params = Object.entries(spec.params || {}).map(([k, p]) =>
-    `<div class="param-row">
-       <label>${k}</label>
-       <input type="number" step="any" value="${c.params[k]}" data-param="${k}" data-comp="${c.id}">
-       <span class="unit">${p.unit || ''}</span>
-     </div>`).join('');
-  const actions = [];
-  if (c.type === 'pushbutton_no' || c.type === 'pushbutton_nc') {
-    actions.push(`<button data-act="press" data-comp="${c.id}">${c.state.pressed ? 'Release' : 'Press'}</button>`);
-  }
-  if (c.type === 'breaker3' || c.type === 'breaker1' || c.type === 'selector2') {
-    actions.push(`<button data-act="toggle" data-comp="${c.id}">${c.state.closed || c.state.pos === '1' ? 'Open' : 'Close'}</button>`);
-  }
-  if (c.type === 'selector3') {
-    actions.push(`<button data-act="sel3" data-comp="${c.id}" data-pos="0">0</button>` +
-                 `<button data-act="sel3" data-comp="${c.id}" data-pos="1">I</button>` +
-                 `<button data-act="sel3" data-comp="${c.id}" data-pos="2">II</button>`);
-  }
-  if (c.type === 'estop') {
-    actions.push(`<button data-act="estop" data-comp="${c.id}" style="${c.state.pressed ? '' : 'color:var(--bad-text);border-color:var(--bad)'}">${c.state.pressed ? 'Twist-release' : 'TRIP'}</button>`);
-  }
-  if (c.type === 'pedal' || c.type === 'brake') {
-    actions.push(`<input type="range" min="0" max="100" value="${Math.round((c.state.value || 0) * 100)}" data-act="pedal" data-comp="${c.id}" style="width:100px">`);
-  }
-  if (c.type === 'overload') {
-    actions.push(`<button data-act="resetol" data-comp="${c.id}">Reset</button>`);
-  }
-  body.innerHTML = `
-    <div class="insp-title">${escapeHtml(c.label)}</div>
-    <div class="insp-type">${spec.label} · id ${c.id}</div>
-    ${c.type === 'overload' ? `<div class="thermal-bar"><div style="width:${Math.round((c.state.thermal || 0) * 100)}%"></div></div>` : ''}
-    <div class="kv">${stateRows}</div>
-    ${params ? `<h2 style="margin-top:0">Parameters</h2>${params}` : ''}
-    <div class="insp-actions">${actions.join('')}
-      <button data-act="delete" data-comp="${c.id}" style="margin-left:auto;color:var(--bad-text)">Delete</button>
-    </div>`;
+  const kvEl = body.querySelector('[data-insp-kv]');
+  if (kvEl) kvEl.innerHTML = stateRows;
 
+  const thEl = body.querySelector('[data-insp-thermal]');
+  if (thEl) thEl.style.width = `${Math.round((c.state.thermal || 0) * 100)}%`;
+
+  // Sync non-focused parameter inputs if changed externally (e.g. via MCP)
   body.querySelectorAll('input[data-param]').forEach(inp => {
-    inp.onchange = () => cmd('set_param', { id: inp.dataset.comp, param: inp.dataset.param, value: Number(inp.value) });
+    if (document.activeElement === inp) return;
+    const expected = String(c.params[inp.dataset.param] ?? '');
+    if (inp.value !== expected) inp.value = expected;
   });
-  body.querySelectorAll('input[data-act="pedal"]').forEach(inp => {
-    inp.oninput = () => cmd('set_pedal', { id: inp.dataset.comp, value: Number(inp.value) / 100 });
-  });
-  body.querySelectorAll('button[data-act]').forEach(b => {
-    b.onclick = () => {
-      const id = b.dataset.comp;
-      switch (b.dataset.act) {
-        case 'press': cmd(c.state.pressed ? 'release_button' : 'press_button', { id }); break;
-        case 'toggle': cmd('set_switch', { id, closed: !(c.state.closed || c.state.pos === '1') }); break;
-        case 'sel3': cmd('set_selector', { id, position: b.dataset.pos }); break;
-        case 'estop': cmd('set_switch', { id, closed: !!c.state.pressed }); break;
-        case 'resetol': cmd('reset_overload', { id }); break;
-        case 'delete': cmd('remove_component', { id }); ui.selected = null; break;
-      }
-    };
-  });
+
+  // Update action buttons + wire list only when their structural signature changes
+  const actsEl = body.querySelector('[data-insp-actions]');
+  if (actsEl && actsEl.dataset.sig !== actionSig) {
+    actsEl.dataset.sig = actionSig;
+    const actions = [];
+    if (c.type === 'pushbutton_no' || c.type === 'pushbutton_nc') {
+      actions.push(`<button data-act="press" data-comp="${c.id}">${c.state.pressed ? 'Release' : 'Press'}</button>`);
+    }
+    if (c.type === 'breaker3' || c.type === 'breaker1' || c.type === 'selector2') {
+      actions.push(`<button data-act="toggle" data-comp="${c.id}">${c.state.closed || c.state.pos === '1' ? 'Open' : 'Close'}</button>`);
+    }
+    if (c.type === 'selector3') {
+      actions.push(`<button data-act="sel3" data-comp="${c.id}" data-pos="0">0</button>` +
+                   `<button data-act="sel3" data-comp="${c.id}" data-pos="1">I</button>` +
+                   `<button data-act="sel3" data-comp="${c.id}" data-pos="2">II</button>`);
+    }
+    if (c.type === 'estop') {
+      actions.push(`<button data-act="estop" data-comp="${c.id}" style="${c.state.pressed ? '' : 'color:var(--bad-text);border-color:var(--bad)'}">${c.state.pressed ? 'Twist-release' : 'TRIP'}</button>`);
+    }
+    if (c.type === 'pedal' || c.type === 'brake') {
+      actions.push(`<input type="range" min="0" max="100" value="${Math.round((c.state.value || 0) * 100)}" data-act="pedal" data-comp="${c.id}" style="width:100px">`);
+    }
+    if (c.type === 'overload') {
+      actions.push(`<button data-act="resetol" data-comp="${c.id}">Reset</button>`);
+    }
+    actsEl.innerHTML = `${actions.join('')}
+      <button data-act="delete" data-comp="${c.id}" style="margin-left:auto;color:var(--bad-text)">Delete</button>`;
+
+    actsEl.querySelectorAll('input[data-act="pedal"]').forEach(inp => {
+      inp.oninput = () => cmd('set_pedal', { id: inp.dataset.comp, value: Number(inp.value) / 100 });
+    });
+    actsEl.querySelectorAll('button[data-act]').forEach(b => {
+      b.onclick = () => {
+        const id = b.dataset.comp;
+        const cur = ui.snapshot?.components.find(x => x.id === id) || c;
+        switch (b.dataset.act) {
+          case 'press': cmd(cur.state.pressed ? 'release_button' : 'press_button', { id }); break;
+          case 'toggle': cmd('set_switch', { id, closed: !(cur.state.closed || cur.state.pos === '1') }); break;
+          case 'sel3': cmd('set_selector', { id, position: b.dataset.pos }); break;
+          case 'estop': cmd('set_switch', { id, closed: !!cur.state.pressed }); break;
+          case 'resetol': cmd('reset_overload', { id }); break;
+          case 'delete': cmd('remove_component', { id }); ui.selected = null; break;
+        }
+      };
+    });
+  } else if (actsEl) {
+    const pInp = actsEl.querySelector('input[data-act="pedal"]');
+    if (pInp && document.activeElement !== pInp) pInp.value = Math.round((c.state.value || 0) * 100);
+  }
+
+  const wiresBox = body.querySelector('[data-insp-wires-box]');
+  if (wiresBox) {
+    const wSig = compWires.map(w => `${w.from}-${w.to}`).join('|');
+    if (wiresBox.dataset.sig !== wSig) {
+      wiresBox.dataset.sig = wSig;
+      wiresBox.innerHTML = compWires.length ? `<h2>Wires (${compWires.length})</h2>
+        <div class="insp-wire-list">${compWires.map(w => {
+          const a = w.from.startsWith(`${c.id}.`) ? w.from.slice(c.id.length + 1) : w.from;
+          const b = w.to.startsWith(`${c.id}.`) ? w.to.slice(c.id.length + 1) : w.to;
+          return `<div class="insp-wire-row">
+            <span title="${escapeHtml(w.from)} ↔ ${escapeHtml(w.to)}">${escapeHtml(a)} ↔ ${escapeHtml(b)}</span>
+            <button data-unwire-from="${escapeHtml(w.from)}" data-unwire-to="${escapeHtml(w.to)}" title="Disconnect wire">✕</button>
+          </div>`;
+        }).join('')}</div>` : '';
+      wiresBox.querySelectorAll('[data-unwire-from]').forEach(btn => {
+        btn.onclick = () => cmd('disconnect', { from: btn.dataset.unwireFrom, to: btn.dataset.unwireTo });
+      });
+    }
+  }
 }
 
 // ---------- canvas interactions ----------
@@ -633,9 +781,21 @@ svg.addEventListener('pointermove', (e) => {
   }
 });
 
+let canvasBtnHeld = null;
+let spaceHeld = false;
+let mousePan = null;
+
 // All symbol interactions happen on pointerdown: the event always fires on the live
 // element, so 10Hz re-renders can never swallow a click mid-press.
 svg.addEventListener('pointerdown', (e) => {
+  if (e.button === 1 || (e.button === 0 && spaceHeld)) {
+    const wrap = $('#canvas-wrap');
+    e.preventDefault();
+    mousePan = { sx: e.clientX, sy: e.clientY, sl: wrap.scrollLeft, st: wrap.scrollTop };
+    wrap.classList.add('panning');
+    return;
+  }
+
   const p = svgPoint(e);
   const resetEl = e.target.closest?.('[data-reset]');
   if (resetEl) { cmd('reset_overload', { id: resetEl.dataset.reset }); return; }
@@ -647,7 +807,7 @@ svg.addEventListener('pointerdown', (e) => {
   if (copEl) {
     const [id, f] = copEl.dataset.copfloor.split(':');
     const c = ui.snapshot?.components.find(x => x.id === id);
-    if (c) cmd('set_floor', { id, floor: c.state.floor === Number(f) ? 0 : Number(f) });
+    if (c) cmd('set_floor', { id, floor: Number(f), toggle: true });
     return;
   }
 
@@ -663,7 +823,11 @@ svg.addEventListener('pointerdown', (e) => {
   }
 
   const pressEl = e.target.closest?.('[data-press]');
-  if (pressEl) { cmd('press_button', { id: pressEl.dataset.press }); return; }
+  if (pressEl) {
+    canvasBtnHeld = pressEl.dataset.press;
+    cmd('press_button', { id: canvasBtnHeld });
+    return;
+  }
 
   const toggleEl = e.target.closest?.('[data-toggle]');
   if (toggleEl) {
@@ -688,14 +852,37 @@ svg.addEventListener('pointerdown', (e) => {
     return;
   }
 
+  const wireEl = e.target.closest?.('.wire-hit');
+  if (wireEl && !ui.placing) {
+    ui.selected = null;
+    ui.selectedWire = { from: wireEl.dataset.wireFrom, to: wireEl.dataset.wireTo };
+    renderNow();
+    return;
+  }
+
   const sym = e.target.closest?.('.sym');
   if (sym && !ui.placing) {
     const id = sym.dataset.comp;
+    ui.selectedWire = null;
     ui.selected = id;
     const c = ui.snapshot?.components.find(x => x.id === id);
     if (c) ui.dragging = { id, dx: p.x - c.x, dy: p.y - c.y, startX: p.x, startY: p.y, x: c.x, y: c.y, moved: false };
     renderNow();
+    return;
   }
+
+  if (!ui.placing) {
+    ui.selected = null;
+    ui.selectedWire = null;
+    renderNow();
+  }
+});
+
+window.addEventListener('pointermove', (e) => {
+  if (!mousePan) return;
+  const wrap = $('#canvas-wrap');
+  wrap.scrollLeft = mousePan.sl - (e.clientX - mousePan.sx);
+  wrap.scrollTop = mousePan.st - (e.clientY - mousePan.sy);
 });
 
 // placing a component happens on click (empty canvas area) — unless a
@@ -705,37 +892,59 @@ svg.addEventListener('click', async (e) => {
   if (ui.placing && !e.target.closest('.sym') && !e.target.closest('.terminal')) {
     const p = svgPoint(e);
     const r = await cmd('add_component', { type: ui.placing, x: p.x, y: p.y });
-    if (r.ok) { ui.selected = r.id; }
+    if (r.ok) { ui.selected = r.id; ui.selectedWire = null; }
     cancelPlace();
   }
 });
 
-window.addEventListener('pointerup', (e) => {
+const releaseCanvasHeld = () => {
+  if (mousePan) {
+    mousePan = null;
+    $('#canvas-wrap').classList.remove('panning');
+  }
   if (ui.dragging) {
     if (ui.dragging.moved) {
       cmd('move_component', { id: ui.dragging.id, x: ui.dragging.x, y: ui.dragging.y });
     }
     ui.dragging = null;
   }
-  if (!ui.snapshot || !(e.target.closest && e.target.closest('#canvas-wrap'))) return;
-  // delay release slightly so a quick click still spans at least one sim tick
-  setTimeout(() => {
-    for (const c of ui.snapshot?.components || []) {
-      if ((c.type === 'pushbutton_no' || c.type === 'pushbutton_nc') && c.state.pressed) {
-        cmd('release_button', { id: c.id });
-      }
-    }
-  }, 120);
-});
+  if (canvasBtnHeld) {
+    const id = canvasBtnHeld;
+    canvasBtnHeld = null;
+    // delay release slightly so a quick click still spans at least one sim tick
+    setTimeout(() => cmd('release_button', { id }), 120);
+  }
+};
+window.addEventListener('pointerup', releaseCanvasHeld);
+window.addEventListener('pointercancel', releaseCanvasHeld);
 
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeMenus(); cancelPlace(); ui.pendingTerm = null; renderNow(); }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && ui.selected && document.activeElement.tagName !== 'INPUT') {
-    cmd('remove_component', { id: ui.selected }); ui.selected = null;
+  const tag = document.activeElement?.tagName;
+  const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if (e.code === 'Space' && !inField) { spaceHeld = true; e.preventDefault(); }
+  if (e.key === 'Escape') { closeMenus(); cancelPlace(); ui.pendingTerm = null; ui.selectedWire = null; renderNow(); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !inField) {
+    if (ui.selected) {
+      cmd('remove_component', { id: ui.selected });
+      ui.selected = null;
+    } else if (ui.selectedWire) {
+      cmd('disconnect', ui.selectedWire);
+      ui.selectedWire = null;
+    }
   }
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') spaceHeld = false;
 });
 
 // ---------- toolbar ----------
+$('#circuit-select').onchange = () => {
+  const name = $('#circuit-select').value;
+  if (!name) return;
+  cmd('load_circuit', { name }).then(r => {
+    if (r.ok) localStorage.setItem('vl-last-circuit', r.loaded || name);
+  });
+};
 $('#btn-run').onclick = () => cmd('sim_control', { action: ui.snapshot?.running ? 'pause' : 'run' });
 $('#btn-step').onclick = () => cmd('sim_control', { action: 'step' });
 $('#btn-advance').onclick = () => { cmd('sim_control', { action: 'advance', seconds: Number($('#advance-sec').value) || 1 }); closeMenus(); };
@@ -790,6 +999,8 @@ const canvasScale = document.getElementById('canvas-scale');
 function applyZoom(z, focusClient) {
   z = Math.min(3, Math.max(0.25, z));
   const old = ui.zoom;
+  $('#zoom-slider').value = Math.round(z * 100);
+  $('#zoom-label').textContent = `${Math.round(z * 100)}%`;
   if (Math.abs(z - old) < 0.001) return;
   const wrap = document.querySelector('#canvas-wrap');
   if (focusClient) {
@@ -797,7 +1008,6 @@ function applyZoom(z, focusClient) {
     wrap.scrollTop = (wrap.scrollTop + focusClient.y) * (z / old) - focusClient.y;
   }
   ui.zoom = z;
-  $('#zoom-slider').value = Math.round(z * 100);
   renderNow();
 }
 $('#btn-zoom-in').onclick = () => applyZoom(ui.zoom * 1.25);
@@ -805,7 +1015,11 @@ $('#btn-zoom-out').onclick = () => applyZoom(ui.zoom / 1.25);
 function zoomFit() {
   if (!ui.snapshot || !ui.snapshot.components.length) return;
   let mx = 1000, my = 800;
-  for (const c of ui.snapshot.components) mx = Math.max(mx, c.x + 150), my = Math.max(my, c.y + 150);
+  for (const c of ui.snapshot.components) {
+    const sz = DEVICE_TYPES[c.type]?.size || { w: 120, h: 120 };
+    mx = Math.max(mx, c.x + sz.w + 80);
+    my = Math.max(my, c.y + sz.h + 80);
+  }
   const wrap = document.querySelector('#canvas-wrap');
   let z = Math.min((wrap.clientWidth - 30) / mx, (wrap.clientHeight - 30) / my);
   // Phones: a fit that shrinks the drawing to a speck is worse than a legible,
@@ -918,19 +1132,18 @@ svg.addEventListener('pointerdown', () => {
 });
 
 // ---------- MCP activation panel ----------
-let mcpHealth = { mcpScript: '/mcp/server.mjs' };
+let mcpHealth = { mcpScript: 'mcp/server.mjs' };
 const MCP_CONFIG = () => JSON.stringify({
   mcpServers: {
     voltlab: {
       command: 'node',
-      args: [mcpHealth.mcpScript],
+      args: [mcpHealth?.mcpScript || 'mcp/server.mjs'],
       env: { VOLTLAB_URL: location.origin }
     }
   }
 }, null, 2);
 
-async function pollMcp() {
-  if (!$('#menu-mcp').open) return;
+function renderMcpConfig() {
   if (host?.mode === 'local') {
     // offline mode: the engine runs in this page, there is no agent endpoint
     $('#mcp-api').textContent = 'local (offline)';
@@ -940,9 +1153,20 @@ async function pollMcp() {
     $('#mcp-config').textContent = '// MCP agent control needs the desktop app:\n//   npm start        (Electron + server)\n//   node server.js   (browser + server)';
     return;
   }
+  $('#mcp-config').textContent = MCP_CONFIG();
+}
+
+async function pollMcp() {
+  if (!$('#menu-mcp').open) return;
+  if (host?.mode === 'local') {
+    renderMcpConfig();
+    return;
+  }
   try {
     const r = await (await fetch('/api/health')).json();
     mcpHealth = r;
+    $('#mcp-api').textContent = 'online';
+    $('#mcp-api').className = 'v on';
     const el = $('#mcp-agent');
     if (r.agentLastSeenSec == null) {
       el.textContent = 'never connected';
@@ -952,15 +1176,24 @@ async function pollMcp() {
       el.textContent = ago < 60 ? `active (${ago}s ago)` : `last call ${ago}s ago`;
       el.className = 'v on';
     }
-  } catch { /* offline */ }
+    renderMcpConfig();
+  } catch {
+    $('#mcp-api').textContent = 'offline';
+    $('#mcp-api').className = 'v';
+  }
 }
 $('#menu-mcp').addEventListener('toggle', () => {
   if ($('#menu-mcp').open) {
-    pollMcp().then(() => { $('#mcp-config').textContent = MCP_CONFIG(); });
+    renderMcpConfig();
+    pollMcp();
   }
 });
 setInterval(pollMcp, 2000);
 $('#mcp-copy').onclick = async () => {
+  if (host?.mode === 'local') {
+    toast('MCP requires desktop mode (npm start or node server.js)');
+    return;
+  }
   const text = MCP_CONFIG();
   try {
     await navigator.clipboard.writeText(text);
@@ -986,7 +1219,7 @@ function buildLegend() {
 function idleLegendState(type) {
   return { closed: false, energized: false, pressed: false, lit: false, blown: [false, false, false],
            pos: '0', speed: 0, tripped: false, thermal: 0, done: false, on: false, position: 1,
-           value: 0, floor: 0, up: false, down: false, freq: 0, running: false, dir: 0, fault: '' };
+           value: 0, floor: 0, calls: [], up: false, down: false, freq: 0, running: false, dir: 0, fault: '' };
 }
 $('#btn-legend').onclick = () => { closeMenus(); $('#legend-dialog').showModal(); };
 $('#legend-close').onclick = () => $('#legend-dialog').close();
@@ -1023,7 +1256,14 @@ async function refreshCircuits() {
   if (!host) return;
   try {
     const r = await host.health();
-    $('#circuit-select').innerHTML = (r.circuits || []).map(c => `<option>${c}</option>`).join('');
+    if (r?.mcpScript) {
+      mcpHealth = { ...mcpHealth, ...r };
+      if ($('#menu-mcp')?.open) renderMcpConfig();
+    }
+    const sel = $('#circuit-select');
+    sel.innerHTML = (r.circuits || []).map(c => `<option>${c}</option>`).join('');
+    const cur = ui.snapshot?.circuit;
+    if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
   } catch { /* offline */ }
 }
 

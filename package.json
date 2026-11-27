@@ -34,11 +34,8 @@
     "test": "node --test",
     "test:engine": "node --test test/dol.test.mjs",
     "test:mcp": "node test/mcp.e2e.mjs",
-    "dist": "electron-builder",
-    "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac",
-    "dist:linux": "electron-builder --linux",
-    "package": "electron-builder --dir"
+    "check:syntax": "node scripts/check-syntax.mjs",
+    "ci:build": "electron-builder --publish never"
   },
   "devDependencies": {
     "electron": "^33.2.0",

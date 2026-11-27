@@ -249,11 +249,13 @@ export const DEVICE_TYPES = {
     label: 'Floor Selector (Car Calls)',
     group: 'Control',
     defaults: { label: 'CS1' },
-    state: { floor: 0 },
+    state: { floor: 0, calls: [] },
     size: { w: 170, h: 330 },
-    params: { floors: { value: 10, unit: 'n', desc: 'Highest served floor (2..10)' } },
-    desc: 'Car operating panel: maintained floor selection. Selecting floor k closes COM-k (registers the car call); selecting again cancels (0 = no call).'
-      + ' Terminals: COM + one NO contact per floor.',
+    params: {
+      floors: { value: 10, unit: 'n', desc: 'Highest served floor (2..10)' },
+      cam: { value: '', unit: 'id', desc: 'Floor cam id to auto-clear served calls (blank = maintained)' }
+    },
+    desc: 'Car operating panel: floor call buttons. Closes COM-<floor> for active calls; auto-clears served floors when bound to a floor cam.',
     terminals: (() => {
       const t = { COM: { x: 20, y: 30 } };
       for (let i = 1; i <= 10; i++) t[String(i)] = { x: 100, y: 70 + (i - 1) * 26 };
@@ -276,20 +278,30 @@ export const DEVICE_TYPES = {
   },
 
   cam10: {
-    label: 'Floor Cam (10-Pos, 4-Deck)',
+    label: 'Floor Cam (10-Pos, 5-Deck)',
     group: 'Control',
     defaults: { label: 'CAM1' },
     state: { position: 1 },
-    size: { w: 300, h: 400 },
-    desc: 'Four-deck rotary floor cam = car position. Deck A: COM-F(position). Decks B/C: G(n)-GH(n) and H(n)-HH(n) close for every floor EXCEPT the current one (per-floor isolation contacts). Deck D: ICOM-IF(position) — an isolated indicator deck, so a floor display wired there can never backfeed the control decks. Advance with set_position.',
+    size: { w: 370, h: 420 },
+    params: {
+      motor: { value: '', unit: 'id', desc: 'Hoist motor id driving the car (blank = manual)' },
+      floor_time: { value: 1.4, unit: 's', desc: 'Seconds per floor at full motor speed' }
+    },
+    desc: 'Five-deck rotary floor cam = car position. Deck A: COM-F(pos). Decks B/C: G(n)-GH(n) and H(n)-HH(n) close for every floor EXCEPT current. Deck D: ICOM-IF(pos) isolated indicator. Deck E: P(n)-UP (n>pos) and P(n)-DN (n<pos) direction demand. Couples to hoist motor when bound.',
     terminals: (() => {
-      const t = { COM: { x: 20, y: 30 }, ICOM: { x: 270, y: 30 } };
+      const t = {
+        COM: { x: 20, y: 30 },
+        ICOM: { x: 265, y: 30 },
+        UP: { x: 315, y: 30 },
+        DN: { x: 350, y: 30 }
+      };
       for (let i = 1; i <= 10; i++) t[`F${i}`] = { x: 20, y: 70 + (i - 1) * 33 };
       for (let i = 1; i <= 10; i++) t[`G${i}`] = { x: 95, y: 70 + (i - 1) * 33 };
       for (let i = 1; i <= 10; i++) t[`GH${i}`] = { x: 130, y: 70 + (i - 1) * 33 };
       for (let i = 1; i <= 10; i++) t[`H${i}`] = { x: 165, y: 70 + (i - 1) * 33 };
       for (let i = 1; i <= 10; i++) t[`HH${i}`] = { x: 210, y: 70 + (i - 1) * 33 };
-      for (let i = 1; i <= 10; i++) t[`IF${i}`] = { x: 270, y: 70 + (i - 1) * 33 };
+      for (let i = 1; i <= 10; i++) t[`IF${i}`] = { x: 265, y: 70 + (i - 1) * 33 };
+      for (let i = 1; i <= 10; i++) t[`P${i}`] = { x: 332, y: 70 + (i - 1) * 33 };
       return t;
     })()
   },

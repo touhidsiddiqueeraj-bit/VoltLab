@@ -40,6 +40,7 @@
       <button id="btn-zoom-out">−</button>
       <input id="zoom-slider" type="range" min="25" max="300" value="100" style="width:90px">
       <button id="btn-zoom-in">+</button>
+      <span id="zoom-label" class="zoom-label">100%</span>
       <button id="btn-zoom-fit" title="Fit circuit in view">Fit</button>
     </div>
 
@@ -103,7 +104,7 @@
       <div id="palette-groups"></div>
       <p class="hint">Click a component, then the canvas, to place it.<br>
       Click two terminals to wire them.<br>
-      Drag to move · Del removes selected.</p>
+      Drag to move · Space+drag pans · Del removes component/wire · Esc cancels.</p>
     </aside>
 
     <section id="canvas-wrap">
@@ -149,9 +150,13 @@
 
   <footer id="bottom">
     <div id="mimic-panel" hidden>
-      <div class="mimic-group">
+      <div class="mimic-group" id="mg-buttons">
         <h3>Controls</h3>
         <div id="mimic-buttons" class="mimic-btns"></div>
+      </div>
+      <div class="mimic-group" id="mg-selectors" hidden>
+        <h3>Selectors</h3>
+        <div id="mimic-selectors" class="mimic-sels"></div>
       </div>
       <div class="mimic-group" id="mg-estop" hidden>
         <h3>E-Stop</h3>
@@ -168,6 +173,10 @@
       <div class="mimic-group" id="mg-drives" hidden>
         <h3>Drives</h3>
         <div id="mimic-drives" class="mimic-motlist"></div>
+      </div>
+      <div class="mimic-group" id="mg-overloads" hidden>
+        <h3>Protection</h3>
+        <div id="mimic-overloads" class="mimic-btns"></div>
       </div>
       <div class="mimic-group">
         <h3>Motors</h3>

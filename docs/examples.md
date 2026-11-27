@@ -95,24 +95,24 @@ its per-floor branches are a great study in generated-but-readable schematics.
 
 Key ideas:
 
-- **4-deck floor cam (`CAM1`)** models the car position. Deck A is COM→F(*position*);
+- **5-deck floor cam (`CAM1`)** coupled to hoist motor `M1`: Deck A is COM→F(*position*);
   decks B/C close G/GH and H/HH contacts for every floor **except** the current one —
-  the per-floor isolation that a shared junction can't give you (junction-merged
-  branches backfeed and self-hold; a classic relay trap the complement decks avoid).
+  the per-floor isolation that a shared junction can't give you.
   Deck D (ICOM→IF) is an isolated indicator deck — wire a floor display there and it
-  can never backfeed the control decks, the trap `elevator-cop` dodges by design.
-- **Per-floor call relays K1–K10** latch on car button presses (S1–S10) with their own
+  can never backfeed the control decks. Deck E (P1..10→UP/DN) routes calls above the car
+  to `UP` and calls below the car to `DN`, selecting hoist direction automatically (while
+  `SelUp`/`SelDn` remain available for manual override/interlock testing).
+- **Per-floor call relays K1–K10** latch on car/hall button presses (S1–S10) with their own
   seal-ins and lamps H1–H10.
 - **Dispatch chain:** a call at floor n → K(n) → KP (dispatch) → KM_run, gated by the
   cam decks so the car only starts when called *away* from its current floor.
 - **Real reversing power path:** KM_run feeds both direction contactors; KM_up passes
   the phases straight through while KM_dn swaps L2/L3, so the hoist motor genuinely
   reverses on down travel. NC aux cross-interlocks (KM_up 21-22 in the KM_dn coil
-  path and vice versa) make simultaneous energizing electrically impossible — try
-  switching both SelUp and SelDn on and calling a floor: exactly one contactor
-  picks up.
-- **Auto-reset:** when the cam reaches a called floor, that call resets through the
-  complement deck; remaining calls re-dispatch automatically after a 1.5 s dwell
+  path and vice versa) make simultaneous energizing electrically impossible.
+- **Auto-travel & auto-reset:** as `M1` runs, it advances `CAM1` floor-by-floor automatically.
+  When the cam reaches a called floor, that call resets through the complement deck;
+  remaining calls re-dispatch automatically in the appropriate direction after a 1.5 s dwell
   (`KT_dwell`).
 - **Protection:** an overload trip locks out dispatch entirely.
 
@@ -162,10 +162,10 @@ analog wiring with the VFD's `ref` parameter and drive it from an agent with `se
 
 The full 10-story machine from `elevator-10floor`, plus the operator experience:
 
-- **CS1 (car call panel):** a maintained floor-selector — press 5 in the Car section of
-  the operator console (or on the symbol) and COM-5 closes, wired in parallel with the
-  hall button S5 so either source registers the call. The call is held until you cancel
-  it (press 5 again) or move the destination.
+- **CS1 (car call panel):** a multi-call floor-selector bound to `CAM1` — press any floors
+  in the Car section of the operator console (or on the symbol) and COM-*k* closes in parallel
+  with hall button S*k*. Each served floor call automatically clears when the car arrives,
+  preventing lockups and letting subsequent hall or car calls dispatch normally.
 - **FD1 (floor indicator):** the digit + travel arrows, fed from the cam's new
   **isolated indicator deck** (ICOM-IF1..10) — a separate deck so the display can never
   backfeed the control logic through the run-seal chain. Arrows come from KM_up/KM_dn

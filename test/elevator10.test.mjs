@@ -76,19 +76,18 @@ test('pending calls re-dispatch automatically after a stop', () => {
   assert.equal(st(e, 'KM_run').energized, false, 'holds at 9 — no calls left');
 });
 
-test('down direction via SelDn', () => {
+test('down direction: automatic reversal when called below car position', () => {
   const e = load();
-  e.setSwitch('SelUp', false);
-  e.setSwitch('SelDn', true);
+  e.setPosition('CAM1', 7);
   e.step(0.1);
   e.pressButton('S3');
   e.advance(2);
   e.pressButton('S3', false);
-  assert.equal(st(e, 'KM_dn').energized, true, 'down contactor engaged');
+  assert.equal(st(e, 'KM_dn').energized, true, 'down contactor engaged automatically');
   assert.equal(st(e, 'KM_up').energized, false, 'up contactor off');
   assert.equal(st(e, 'M1').dir, -1, 'KM_dn swaps L2/L3 — motor actually reverses');
   assert.ok(st(e, 'M1').speed < -0.2, `hoist motor running down (speed ${st(e, 'M1').speed.toFixed(2)})`);
-  travel(e, 1, 3);
+  travel(e, 7, 3);
   e.step(0.3);
   assert.equal(st(e, 'KM_run').energized, false);
   assert.equal(st(e, 'K3').energized, false);
@@ -96,7 +95,8 @@ test('down direction via SelDn', () => {
 
 test('cross-interlock: both selectors on cannot energize both contactors', () => {
   const e = load();
-  e.setSwitch('SelDn', true); // SelUp already on — both coils fed
+  e.setSwitch('SelUp', true);
+  e.setSwitch('SelDn', true);
   e.pressButton('S5');
   e.advance(2);
   e.pressButton('S5', false);
@@ -105,6 +105,39 @@ test('cross-interlock: both selectors on cannot energize both contactors', () =>
   assert.ok(up !== dn, `NC cross-interlock: not both energized (up=${up}, dn=${dn})`);
   // whichever picked up, the other's path is broken by its NC aux
   assert.equal(up ? st(e, 'KM_dn').energized : st(e, 'KM_up').energized, false);
+});
+
+test('auto-travel: hoist motor advances CAM1 up and down automatically', () => {
+  const e = load();
+  e.pressButton('S4'); e.step(0.2); e.pressButton('S4', false);
+  e.advance(8);
+  assert.equal(st(e, 'CAM1').position, 4, 'motor drove car from floor 1 to floor 4');
+  assert.equal(st(e, 'K4').energized, false, 'floor 4 call cleared on arrival');
+  assert.equal(st(e, 'KM_run').energized, false, 'stopped cleanly at floor 4');
+
+  e.pressButton('S2'); e.step(0.2); e.pressButton('S2', false);
+  e.advance(7);
+  assert.equal(st(e, 'CAM1').position, 2, 'motor automatically reversed and drove car to floor 2');
+  assert.equal(st(e, 'K2').energized, false, 'floor 2 call cleared on arrival');
+  assert.equal(st(e, 'KM_run').energized, false, 'stopped cleanly at floor 2');
+});
+
+test('mixed up and down calls serve one direction then reverse automatically', () => {
+  const e = load();
+  e.setPosition('CAM1', 5);
+  e.step(0.1);
+  e.pressButton('S8'); e.step(0.2); e.pressButton('S8', false);
+  e.pressButton('S2'); e.step(0.2); e.pressButton('S2', false);
+  e.advance(2);
+  assert.equal(st(e, 'KM_up').energized, true, 'serves upper call first');
+  e.advance(7);
+  assert.equal(st(e, 'CAM1').position, 8, 'arrived at floor 8');
+  assert.equal(st(e, 'K8').energized, false, 'floor 8 served');
+  assert.equal(st(e, 'K2').energized, true, 'floor 2 call still latched');
+  e.advance(13);
+  assert.equal(st(e, 'CAM1').position, 2, 'automatically reversed and served floor 2');
+  assert.equal(st(e, 'K2').energized, false, 'floor 2 served');
+  assert.equal(st(e, 'KM_run').energized, false, 'idle at floor 2');
 });
 
 test('calls for the car\'s current floor cannot register (car is there)', () => {

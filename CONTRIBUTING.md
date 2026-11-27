@@ -8,11 +8,19 @@ are especially welcome.
 
 ```bash
 git clone https://github.com/touhidsiddiqueeraj-bit/VoltLab.git
-cd voltlab
-npm install          # only dev deps: electron + electron-packager
-npm test             # engine + examples + MCP end-to-end
+cd VoltLab
+npm test             # engine + examples + packaging + MCP end-to-end (zero npm install needed)
+npm run check:syntax # JS/ESM syntax check across the repo
 npm run serve        # web UI on http://127.0.0.1:8123
+
+# Optional — only needed if running or testing the local Electron window:
+npm ci               # installs electron + electron-builder (devDependencies)
+npm start
 ```
+
+Desktop installers are compiled automatically by GitHub Actions CI/CD workers
+([`.github/workflows/electron-worker.yml`](.github/workflows/electron-worker.yml),
+triggered by `ci.yml` and `release.yml`) rather than locally.
 
 There is no build step — edit files and reload the browser tab. The dev server sends
 `Cache-Control: no-cache`, so assets always revalidate.
@@ -23,7 +31,7 @@ There is no build step — edit files and reload the browser tab. The dev server
 (`docs/demo/`) that runs the **real engine client-side**. The demo vendors copies of
 `sim/engine.js`, `sim/devices.js`, `app/js/render.js`, `app/js/symbols.js`,
 `app/css/app.css` and the circuits — after changing any of those, refresh the vendored
-copies and check the demo still behaves:
+copies and check the demo still behaves (CI fails if `docs/demo/` drifts):
 
 ```bash
 ./scripts/sync_demo.sh
@@ -36,8 +44,11 @@ python3 -m http.server -d docs 8124   # then open http://127.0.0.1:8124/
 |---|---|
 | `npm test` | everything below, via `node --test` |
 | `test/dol.test.mjs` | DOL physics scenario: pick-up, seal-in, trip timing, phase loss, fuses |
-| `test/examples.test.mjs` | wiring validation of every circuit in `circuits/` |
+| `test/examples.test.mjs` | wiring + behavior validation of every circuit in `circuits/` |
 | `test/elevator10.test.mjs` | 10-floor elevator dispatch / cam / call-reset behavior |
+| `test/features.test.mjs` | VFD, pedals, e-stop, selector3, car operating panel & floor indicator tests |
+| `test/localapi.test.mjs` | in-page `local-api.js` offline store, exports & command contract tests |
+| `test/packaging.test.mjs` | read-only install fallbacks, `/api/health` dynamic `mcpScript` resolution, mobile fit floor |
 | `test/mcp.e2e.mjs` | spawns real HTTP host + real MCP stdio server, drives the full scenario via `tools/call` |
 
 Engine gotchas worth knowing before writing tests: relay chains propagate **one tick per

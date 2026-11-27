@@ -1,105 +1,103 @@
 name: Release
 
-# Builds installable binaries for Windows, macOS and Linux with electron-builder
-# and publishes them to a GitHub Release. Runs on version tags (v1.2.3) or
-# manually (Actions → Release → Run workflow).
+# Continuous Delivery pipeline:
+# Runs full verification, invokes the cross-platform GitHub Electron build
+# worker in installer mode, builds the offline web bundle, computes SHA-256
+# checksums, and publishes artifacts to a GitHub Release on `v*` tags or
+# manual workflow dispatch.
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      draft:
+        description: 'Create GitHub Release as a draft'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 jobs:
   test:
+    name: Verify, Test & Offline Bundle
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [20]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node }}
-      - name: Run test suite
-        run: node --test
-      - name: MCP end-to-end
-        run: node test/mcp.e2e.mjs
-
-  build:
-    needs: test
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            args: --win
-          - os: macos-latest
-            args: --mac --arm64 --x64
-          - os: ubuntu-latest
-            args: --linux
-    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
 
-      - name: Install dependencies
-        run: npm install
+      - name: Syntax check all JS/MJS modules
+        run: npm run check:syntax
 
-      - name: Build binaries
-        run: npx electron-builder ${{ matrix.args }} --publish never
-        env:
-          # skip macOS code signing — unsigned open-source builds
-          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: Verify GitHub Pages demo is in sync
+        run: |
+          ./scripts/sync_demo.sh
+          git diff --exit-code docs/demo
 
-      - name: Upload artifacts
+      - name: Run test suite
+        run: node --test
+
+      - name: MCP end-to-end
+        run: npm run test:mcp
+
+      - name: Build offline web bundle archive
+        run: |
+          ./scripts/build-offline-bundle.sh "${{ runner.temp }}/voltlab-offline"
+          mkdir -p release
+          VERSION="$(node -p "require('./package.json').version")"
+          tar -czf "release/VoltLab-offline-${VERSION}.tar.gz" -C "${{ runner.temp }}" voltlab-offline
+
+      - name: Upload offline web bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: voltlab-${{ runner.os }}
-          path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.AppImage
-            dist/*.deb
-            dist/*.zip
-            dist/*.blockmap
+          name: voltlab-offline
+          path: release/VoltLab-offline-*.tar.gz
           if-no-files-found: error
-          retention-days: 5
+          retention-days: 14
+
+  electron-worker:
+    name: Electron Build Worker
+    needs: test
+    uses: ./.github/workflows/electron-worker.yml
+    with:
+      mode: installers
+      retention_days: 14
 
   release:
-    needs: build
+    name: Assemble Release & Checksums
+    needs: [test, electron-worker]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download all artifacts
+      - name: Download all worker & bundle artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
 
-      - name: Flatten artifacts
+      - name: Flatten release artifacts & compute SHA256SUMS.txt
         run: |
           mkdir -p release
-          find artifacts -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.zip' \) -exec cp {} release/ \;
-          ls -la release/
+          find artifacts -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.zip' -o -name 'VoltLab-offline-*.tar.gz' \) -exec cp {} release/ \;
+          (cd release && sha256sum * > SHA256SUMS.txt)
+          ls -lh release/
+          cat release/SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          draft: true
+          draft: ${{ !(github.event_name == 'workflow_dispatch' && inputs.draft == false) }}
           generate_release_notes: true
           files: release/*
           body: |
             ## VoltLab ${{ github.ref_name }}
 
-            Installable builds for **Windows**, **macOS** and **Linux**.
+            Built automatically by the GitHub Actions CI/CD Electron worker matrix (Windows, macOS, Linux) + offline web bundle.
 
             | Platform | File | Notes |
             |---|---|---|
@@ -109,7 +107,9 @@ jobs:
             | macOS (Intel) | `VoltLab-*-x64.dmg` | unsigned — right-click → Open on first launch |
             | Linux | `VoltLab-*-x64.AppImage` | `chmod +x` then run |
             | Linux | `VoltLab-*-x64.deb` | Debian / Ubuntu |
+            | Web (offline) | `VoltLab-offline-*.tar.gz` | Self-contained browser editor (`?local=1`) |
+            | Checksums | `SHA256SUMS.txt` | SHA-256 verification sums |
 
-            Prefer the browser? The simulator also runs at
-            [the GitHub Pages demo](https://touhidsiddiqueeraj-bit.github.io/VoltLab/) —
-            or `npm install && npm start` from source.
+            Prefer the browser? The simulator also runs live on
+            [GitHub Pages](https://touhidsiddiqueeraj-bit.github.io/VoltLab/) —
+            or run `npm run serve` (`node server.js`) directly from source with zero dependencies.

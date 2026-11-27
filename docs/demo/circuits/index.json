@@ -8,7 +8,7 @@
     {
       "name": "elevator-10floor",
       "title": "elevator-10floor",
-      "description": "Full 10-story relay elevator. Car position is a two-deck floor cam (CAM1): deck A routes 'call pending' power to the current floor, deck B (complement) enables call registration for every floor the car is NOT at. Floor calls latch in relays K1..K10 (lamps H1..H10); the run contactor KM_run dies when the cam reaches a called floor (F(n) through K(n).21-22), which also resets that call via its deck-B seal — so pending calls auto-dispatch. The power path runs X1-Q1-F1-KM_run-{KM_up|KM_dn}-KK1-M1: KM_up passes the phases straight through while KM_dn swaps L2/L3, so the hoist motor genuinely reverses for down calls; NC aux cross-interlocks (KM_up 21-22 in the KM_dn coil path and vice versa) make it impossible to energize both. Try: press a floor button, then advance CAM1 floor by floor."
+      "description": "Full 10-story relay elevator in pure relay logic: 5-deck floor cam (CAM1) coupled to hoist motor M1 models car position, per-floor isolation (G/GH, H/HH), and up/down direction demand (Deck E: P->UP/DN). Calls latch in K1..K10 (H1..H10), dwell 1.5s, drive M1 up or down automatically, clear on arrival, and re-dispatch remaining calls. Cross-interlocked KM_up/KM_dn + KK1 overload protection."
     },
     {
       "name": "elevator-2floor",
@@ -18,7 +18,7 @@
     {
       "name": "elevator-cop",
       "title": "elevator-cop",
-      "description": "The 10-story relay elevator with a full car operating panel: CS1 registers car calls (maintained, in parallel with the hall push buttons), FD1 is the floor indicator with up/down travel arrows (fed from the floor cam F-deck and the KM_up/KM_dn aux contacts), and SE1 is the emergency stop in the control circuit feed. Call a floor from the Car panel in the operator console, watch the indicator, and trip the e-stop to drop everything."
+      "description": "10-story relay elevator with Car Operating Panel (CS1), 7-segment Floor Indicator (FD1), E-Stop (SE1), and automatic up/down dispatch. Press floor calls on the Car panel or hall buttons: the hoist motor drives CAM1 floor-by-floor automatically, reverses direction for down calls, clears each served call on arrival, and re-dispatches remaining calls after dwell."
     },
     {
       "name": "reversing-starter",

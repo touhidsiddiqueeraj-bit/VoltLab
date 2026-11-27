@@ -1,0 +1,125 @@
+name: Electron Build Worker
+
+# Reusable cross-platform GitHub Actions worker that compiles, smoke-tests,
+# and packages Electron builds so desktop compilation never runs locally.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: 'Build mode: unpackaged (--dir CI check) or installers (release packages)'
+        required: false
+        type: string
+        default: 'unpackaged'
+      retention_days:
+        description: 'Uploaded artifact retention window in days'
+        required: false
+        type: number
+        default: 7
+
+jobs:
+  electron-worker:
+    name: Worker (${{ matrix.platform }} · ${{ inputs.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            installers_args: --linux
+            dir_args: --linux --dir
+          - os: windows-latest
+            platform: windows
+            installers_args: --win
+            dir_args: --win --dir
+          - os: macos-latest
+            platform: macos
+            installers_args: --mac --arm64 --x64
+            dir_args: --mac --dir
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install Electron toolchain cleanly
+        run: npm ci
+
+      - name: Compile Electron package (${{ inputs.mode }})
+        shell: bash
+        env:
+          # Unsigned open-source builds skip OS code-signing discovery
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: |
+          if [ "${{ inputs.mode }}" = "installers" ]; then
+            npm run ci:build -- ${{ matrix.installers_args }}
+          else
+            npm run ci:build -- ${{ matrix.dir_args }}
+          fi
+
+      - name: Verify packaged Electron bundle contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.platform }}" in
+            linux)
+              test -x dist/linux-unpacked/voltlab
+              test -f dist/linux-unpacked/resources/app/mcp/server.mjs
+              ;;
+            windows)
+              test -f dist/win-unpacked/VoltLab.exe -o -f dist/win-unpacked/voltlab.exe
+              test -f dist/win-unpacked/resources/app/mcp/server.mjs
+              ;;
+            macos)
+              find dist -path '*/VoltLab.app/Contents/Resources/app/mcp/server.mjs' | grep -q .
+              ;;
+          esac
+
+      - name: Install Xvfb for Linux headless Electron smoke test
+        if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+
+      - name: Run packaged Linux Electron smoke test & verify staged MCP path
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          CFG_DIR="$(mktemp -d)"
+          trap 'rm -rf "$CFG_DIR"' EXIT
+          XDG_CONFIG_HOME="$CFG_DIR" xvfb-run -a dist/linux-unpacked/voltlab --smoke
+          find "$CFG_DIR" -path '*/mcp/server.mjs' | grep -q .
+
+      - name: Archive unpackaged CI bundle
+        if: inputs.mode != 'installers'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -czf "${{ runner.temp }}/voltlab-${{ matrix.platform }}-unpacked.tar.gz" \
+            --exclude='builder-*.yml' --exclude='builder-*.yaml' -C dist .
+
+      - name: Upload unpackaged CI artifact
+        if: inputs.mode != 'installers'
+        uses: actions/upload-artifact@v4
+        with:
+          name: voltlab-ci-${{ matrix.platform }}
+          path: ${{ runner.temp }}/voltlab-*-unpacked.tar.gz
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}
+
+      - name: Upload installer artifacts
+        if: inputs.mode == 'installers'
+        uses: actions/upload-artifact@v4
+        with:
+          name: voltlab-${{ matrix.platform }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.zip
+            dist/*.blockmap
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention_days }}

@@ -75,14 +75,21 @@ export class Engine {
     const state = {};
     if (spec.state) for (const [k, v] of Object.entries(spec.state)) state[k] = Array.isArray(v) ? [...v] : v;
     Object.assign(state, def.state || {});
+    if (type === 'floorselector') {
+      if (Array.isArray(state.calls)) state.calls = state.calls.map(Number).filter(f => f > 0);
+      else state.calls = state.floor > 0 ? [Number(state.floor)] : [];
+      state.floor = state.calls.length ? state.calls[state.calls.length - 1] : 0;
+    }
+    const usedLabels = new Set([...this.components.values()].map(x => x.label));
+    const fallbackLabel = (!def.id && spec.defaults.label && !usedLabels.has(spec.defaults.label))
+      ? spec.defaults.label : id;
     const comp = {
       id, type,
-      label: def.label || params.label || spec.defaults.label || id,
+      label: def.label || params.label || fallbackLabel,
       x: def.x ?? 60, y: def.y ?? 60,
       params, state,
       _internal: {}
     };
-    if (comp.label === id && def.id) comp.label = def.id;
     this.components.set(id, comp);
     this.version++;
     this.log(`added ${spec.label} "${comp.label}" (${comp.id})`);
@@ -194,8 +201,8 @@ export class Engine {
   }
 
   // Multi-position selectors: selector3 ('0'|'1'|'2'), floorselector (floor number,
-  // 0 = no call), cam10 alias (1..10). selector2 also accepted.
-  setSelector(id, pos) {
+  // 0 = clear calls), cam10 alias (1..10). selector2 also accepted.
+  setSelector(id, pos, opts = {}) {
     const c = this.components.get(id);
     if (!c) throw new Error(`no component "${id}"`);
     if (c.type === 'selector3' || c.type === 'selector2') {
@@ -209,9 +216,35 @@ export class Engine {
       const f = Math.round(Number(pos));
       const max = Math.min(10, Math.max(2, c.params.floors ?? 10));
       if (!(f >= 0 && f <= max)) throw new Error(`floor must be 0..${max} (0 = cancel call)`);
-      if (c.state.floor !== f) {
+      const cam = c.params?.cam ? this.components.get(String(c.params.cam)) : null;
+      if (f === 0) {
+        if ((c.state.calls && c.state.calls.length) || c.state.floor !== 0) {
+          c.state.calls = [];
+          c.state.floor = 0;
+          this.log(`car call cancelled on ${c.label}`);
+        }
+      } else if (cam) {
+        const calls = Array.isArray(c.state.calls) ? [...c.state.calls] : (c.state.floor > 0 ? [c.state.floor] : []);
+        if (cam.state.position === f) {
+          c.state.calls = calls.filter(x => x !== f);
+          c.state.floor = c.state.calls[c.state.calls.length - 1] || 0;
+          this.log(`${c.label}: car is already at floor ${f}`);
+        } else if (opts.toggle && calls.includes(f)) {
+          c.state.calls = calls.filter(x => x !== f);
+          c.state.floor = c.state.calls[c.state.calls.length - 1] || 0;
+          this.log(`car call: floor ${f} cancelled on ${c.label}`);
+        } else {
+          if (!calls.includes(f)) {
+            calls.push(f);
+            this.log(`car call: floor ${f} registered on ${c.label}`);
+          }
+          c.state.calls = calls;
+          c.state.floor = f;
+        }
+      } else if (c.state.floor !== f) {
+        c.state.calls = [f];
         c.state.floor = f;
-        this.log(f ? `car call: floor ${f} registered on ${c.label}` : `car call cancelled on ${c.label}`);
+        this.log(`car call: floor ${f} registered on ${c.label}`);
       }
     } else if (c.type === 'cam10') {
       return this.setPosition(id, pos);
@@ -220,6 +253,19 @@ export class Engine {
     }
     this.version++;
     this.maybeStep();
+  }
+
+  _clearServedCarCalls(cam) {
+    const pos = cam.state.position;
+    for (const fs of this.components.values()) {
+      if (fs.type !== 'floorselector' || String(fs.params?.cam || '') !== cam.id) continue;
+      const calls = Array.isArray(fs.state.calls) ? fs.state.calls : (fs.state.floor > 0 ? [fs.state.floor] : []);
+      if (calls.includes(pos)) {
+        fs.state.calls = calls.filter(x => x !== pos);
+        fs.state.floor = fs.state.calls[fs.state.calls.length - 1] || 0;
+        this.log(`car call: floor ${pos} served on ${fs.label}`);
+      }
+    }
   }
 
   // Analog pedal position (accelerator or brake), 0..1.
@@ -247,8 +293,22 @@ export class Engine {
     if (!spec || !(param in spec)) {
       throw new Error(`"${id}" (${c.type}) has no parameter "${param}" (has: ${spec ? Object.keys(spec).join(', ') : 'none'})`);
     }
-    const num = Number(value);
-    if (Number.isNaN(num)) throw new Error(`parameter ${param} must be a number, got "${value}"`);
+    if (spec[param].unit === 'id') {
+      const v = String(value ?? '').trim();
+      c.params[param] = v;
+      this.version++;
+      this.log(`${c.label}.${param} = ${v || '(none)'}`);
+      this.maybeStep();
+      return;
+    }
+    let num = Number(value);
+    if (!Number.isFinite(num)) throw new Error(`parameter ${param} must be a number, got "${value}"`);
+    if (param === 'flc' || param === 'trip_class' || param === 'base') num = Math.max(0.1, num);
+    if (param === 'ramp') num = Math.max(1, num);
+    if (param === 'delay' || param === 'min_freq' || param === 'load') num = Math.max(0, num);
+    if (param === 'floor_time') num = Math.max(0.2, num);
+    if (param === 'floors') num = Math.min(10, Math.max(2, Math.round(num)));
+    if (param === 'cutoff' || param === 'ref') num = Math.min(1, Math.max(0, num));
     c.params[param] = num;
     this.version++;
     this.log(`${c.label}.${param} = ${num}${spec[param].unit ? ' ' + spec[param].unit : ''}`);
@@ -261,10 +321,12 @@ export class Engine {
     if (c.type !== 'cam10') throw new Error(`"${id}" is a ${c.type}, not a floor cam`);
     const pos = Math.round(Number(position));
     if (!(pos >= 1 && pos <= 10)) throw new Error('position must be 1..10');
+    c._internal.carPos = pos;
     if (c.state.position !== pos) {
       c.state.position = pos;
       this.log(`${c.label} car position → floor ${pos}`);
     }
+    this._clearServedCarCalls(c);
     this.version++;
     this.maybeStep();
   }
@@ -353,7 +415,7 @@ export class Engine {
   serialize(name) {
     return {
       name: name || this.circuitName,
-      description: '',
+      description: this.circuitJson?.description || '',
       components: [...this.components.values()].map(c => {
         const persist = {};
         if ('closed' in c.state) persist.closed = c.state.closed;
@@ -363,11 +425,14 @@ export class Engine {
         if ('done' in c.state) persist.done = c.state.done;
         if ('value' in c.state) persist.value = c.state.value;
         if ('floor' in c.state) persist.floor = c.state.floor;
+        if (Array.isArray(c.state.calls)) persist.calls = [...c.state.calls];
+        if ('position' in c.state) persist.position = c.state.position;
         if (c.type === 'estop' && c.state.pressed) persist.pressed = true;
         if (c.type === 'overload' && c.state.tripped) persist.tripped = true;
         return { id: c.id, type: c.type, label: c.label, x: c.x, y: c.y, params: { ...c.params }, ...(Object.keys(persist).length ? { state: persist } : {}) };
       }),
-      wires: this.wires.map(w => ({ from: w.from, to: w.to, ...(w.waypoints ? { waypoints: w.waypoints } : {}) }))
+      wires: this.wires.map(w => ({ from: w.from, to: w.to, ...(w.waypoints ? { waypoints: w.waypoints } : {}) })),
+      ...(this.circuitJson?.demo ? { demo: this.circuitJson.demo } : {})
     };
   }
 
@@ -410,6 +475,7 @@ export class Engine {
     this.components.clear();
     this.wires = [];
     this.faults = {};
+    this._idSeed = {};
     this.t = 0;
     this.circuitName = '(empty)';
     this.circuitJson = null;
@@ -463,7 +529,7 @@ export class Engine {
         } else if (c.type === 'pedal') {
           // analog 0-100% reference, seeded like a supply phase (0-10 V on R+)
           const root = dsu.find(termIdx.get(`${c.id}.R+`));
-          rootAnalog.set(root, c.state.value || 0);
+          rootAnalog.set(root, Math.max(rootAnalog.get(root) || 0, c.state.value || 0));
         } else if (c.type === 'vfd' && c.state.running && c.state.dir) {
           // the drive synthesizes its own rotating field on U/V/W
           const fwd = c.state.dir > 0;
@@ -550,11 +616,11 @@ export class Engine {
           if (!powered || !wantDir) nf = Math.max(0, nf - ramp * dt); // coast the ramp down
           nf = Math.max(0, Math.min(base, nf));
           const running = powered && wantDir !== 0 && nf > minF && !fault;
-          const dir = running ? wantDir : (c.state.dir || 0);
+          const dir = running ? wantDir : 0;
           const changed = running !== c.state.running || dir !== c.state.dir || fault !== (c.state.fault || '');
           c.state.freq = Math.round(nf * 10) / 10;
           c.state.running = running;
-          c.state.dir = running ? wantDir : dir;
+          c.state.dir = dir;
           c.state.fault = fault;
           if (!c._internal.wasPowered && powered) this.log(`VFD ${c.label} powered up — ${(c.params.base ?? 50).toFixed(0)} Hz drive ready`);
           if (c._internal.wasPowered && !powered) this.log(`VFD ${c.label} lost power — output off`, 'warn');
@@ -689,7 +755,9 @@ export class Engine {
 
         const wasRunning = c._internal.running;
         const running = powered && Math.abs(c.state.speed) > 0.03;
-        if (running !== wasRunning) {
+        if (wasRunning === undefined) {
+          c._internal.running = running;
+        } else if (running !== wasRunning) {
           c._internal.running = running;
           this.log(`${c.label} ${running ? 'STARTED — spinning up' : 'STOPPED'}`, running ? 'info' : 'warn');
         }
@@ -743,6 +811,51 @@ export class Engine {
       if (m._internal.powered) {
         const flc = m.params.flc ?? 10, load = m.params.load ?? 0.9;
         m.state.current = Math.max(m.state.current || 0, flc * load * (1 + 1.6 * v));
+      }
+    }
+
+    // ---- 4c. elevator hoist motion (cam10 + 2-floor hoist limits) ----
+    for (const c of comps) {
+      if (c.type !== 'cam10') continue;
+      if (c._internal.carPos === undefined) c._internal.carPos = c.state.position || 1;
+      const mid = String(c.params?.motor || '').trim();
+      if (!mid) continue;
+      const m = this.components.get(mid);
+      if (!m || m.type !== 'motor3' || !m._internal.powered || Math.abs(m.state.speed) <= 0.05) continue;
+      const rate = 1 / Math.max(0.2, c.params?.floor_time ?? 1.4);
+      c._internal.carPos = Math.max(1, Math.min(10, c._internal.carPos + m.state.speed * rate * dt));
+      const prev = c.state.position || 1;
+      if (m.state.speed > 0 && c._internal.carPos >= prev + 1 && prev < 10) {
+        c.state.position = Math.min(10, Math.floor(c._internal.carPos + 1e-6));
+        this.log(`${c.label} car position → floor ${c.state.position}`);
+        this._clearServedCarCalls(c);
+      } else if (m.state.speed < 0 && c._internal.carPos <= prev - 1 && prev > 1) {
+        c.state.position = Math.max(1, Math.ceil(c._internal.carPos - 1e-6));
+        this.log(`${c.label} car position → floor ${c.state.position}`);
+        this._clearServedCarCalls(c);
+      }
+    }
+    const hoistMoved = new Set();
+    for (const c of comps) {
+      if (c.type !== 'pushbutton_nc' || !c.params?.limit || !c.params?.motor) continue;
+      const m = this.components.get(String(c.params.motor));
+      if (!m || m.type !== 'motor3') continue;
+      if (m._internal.hoist2 === undefined) m._internal.hoist2 = 0.5;
+      if (!hoistMoved.has(m.id)) {
+        hoistMoved.add(m.id);
+        if (m._internal.powered && Math.abs(m.state.speed) > 0.05) {
+          const travel = Math.max(2, Number(c.params.travel) || 10);
+          m._internal.hoist2 = Math.max(0, Math.min(1, m._internal.hoist2 + (m.state.speed * dt) / travel));
+        }
+      }
+      const atLimit = c.params.limit === 'top' ? m._internal.hoist2 >= 1 : c.params.limit === 'bottom' ? m._internal.hoist2 <= 0 : false;
+      if (atLimit && !c._internal.autoLimit) {
+        c._internal.autoLimit = true;
+        c.state.pressed = true;
+        this.log(`${c.label} engaged — car at ${c.params.limit === 'top' ? 'top' : 'bottom'} floor`, 'warn');
+      } else if (!atLimit && c._internal.autoLimit) {
+        c._internal.autoLimit = false;
+        c.state.pressed = false;
       }
     }
 
@@ -810,6 +923,7 @@ export class Engine {
     const components = comps.map(c => {
       const s = { ...c.state };
       if (c.type === 'overload') s.thermal = c.state.thermal ?? 0;
+      if (c.type === 'floorselector') s.calls = Array.isArray(c.state.calls) ? [...c.state.calls] : (c.state.floor > 0 ? [c.state.floor] : []);
       return {
         id: c.id, type: c.type, label: c.label, x: c.x, y: c.y,
         params: { ...c.params }, state: s
@@ -907,8 +1021,11 @@ function conductingPoles(c) {
       return (c.state.value || 0) >= (c.params.cutoff ?? 0.05) ? [['13', '14']] : [];
     case 'brake':
       return (c.state.value || 0) > 0.02 ? [['13', '14']] : [['11', '12']];
-    case 'floorselector':
-      return (c.state.floor || 0) > 0 ? [['COM', String(c.state.floor)]] : [];
+    case 'floorselector': {
+      const calls = Array.isArray(c.state.calls) && c.state.calls.length
+        ? c.state.calls : (c.state.floor > 0 ? [c.state.floor] : []);
+      return calls.filter(f => f > 0).map(f => ['COM', String(f)]);
+    }
     case 'timer_on':
       return c.state.done ? [['15', '16']] : [];
     case 'cam10': {
@@ -916,6 +1033,8 @@ function conductingPoles(c) {
       const pairs = [['COM', `F${pos}`], ['ICOM', `IF${pos}`]];
       for (let i = 1; i <= 10; i++) {
         if (i !== pos) pairs.push([`G${i}`, `GH${i}`], [`H${i}`, `HH${i}`]);
+        if (i > pos) pairs.push([`P${i}`, 'UP']);
+        else if (i < pos) pairs.push([`P${i}`, 'DN']);
       }
       return pairs;
     }

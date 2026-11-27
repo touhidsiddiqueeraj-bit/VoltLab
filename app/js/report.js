@@ -20,7 +20,8 @@ const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 function idleState(type) {
   return { closed: false, energized: false, pressed: false, lit: false,
            blown: [false, false, false], pos: '0', speed: 0, tripped: false,
-           thermal: 0, done: false, on: false, position: 1 };
+           thermal: 0, done: false, on: false, position: 1,
+           value: 0, floor: 0, calls: [], up: false, down: false, freq: 0, running: false, dir: 0, fault: '' };
 }
 
 /** clone the live canvas svg with a given viewBox (px coords of the canvas) */
@@ -109,7 +110,7 @@ export async function buildReport(snapshot) {
       <div class="sub">Circuit drawing set · ${snapshot.components.length} components · ${snapshot.wires.length} wires · sim time ${snapshot.t.toFixed(1)} s · generated ${esc(dateStrCached)}</div>
       ${Object.keys(snapshot.faults || {}).length ? `<div class="faults">ACTIVE FAULTS: ${esc(Object.keys(snapshot.faults).join(', '))}</div>` : ''}
       <div class="cov-flex">
-        <div class="cov-map sheet-dark">${overviewSvg}${tileMap}</div>
+        <div class="cov-map">${overviewSvg}${tileMap}</div>
         <div class="cov-index">
           <h2>Sheet Index</h2>
           <table><thead><tr><th>Sheet</th><th>Zone</th><th>Devices</th><th>#</th></tr></thead>

@@ -102,6 +102,8 @@ export async function recordDemo(name, onProgress) {
 
   // circuit demo script (from the circuit JSON) or a generic sweep
   const host = getHost();
+  const stateRes = await host.state();
+  name = name || stateRes.circuit || 'circuit';
   let script;
   try {
     const health = await host.health();
@@ -110,9 +112,8 @@ export async function recordDemo(name, onProgress) {
       script = (await host.loadCircuitJson(name)).demo;
     }
   } catch { /* fall through */ }
-  if (!script && window.__vlSnapshot) script = window.__vlSnapshot.circuitDemo;
   if (!script) {
-    script = buildGenericDemo(await host.state());
+    script = buildGenericDemo(stateRes);
   }
 
   const canvas = document.createElement('canvas');
@@ -126,14 +127,13 @@ export async function recordDemo(name, onProgress) {
   let currentCaption = '';
   let stepLabel = '';
 
-  const stateRes = await host.state();
   snapshotForCam = stateRes;
   const compById = new Map(snapshotForCam.components.map(c => [c.id, c]));
   const aimAt = (id) => {
     const c = compById.get(id);
     if (!c) return;
-    const size = (c.type in {}) ? null : null;
-    camTarget.cx = c.x + 60; camTarget.cy = c.y + 60; camTarget.scale = 1.15;
+    const size = DEVICE_TYPES[c.type]?.size || { w: 120, h: 120 };
+    camTarget.cx = c.x + size.w / 2; camTarget.cy = c.y + size.h / 2; camTarget.scale = 1.15;
   };
   camTarget.cx = snapshotForCam.components.reduce((m, c) => Math.max(m, c.x), 0) / 2;
   camTarget.cy = snapshotForCam.components.reduce((m, c) => Math.max(m, c.y), 0) / 2;
@@ -186,6 +186,9 @@ export async function recordDemo(name, onProgress) {
       } else if (step.cam) {
         aimAt(step.cam[0]);
         await host.call('set_position', { id: step.cam[0], position: step.cam[1] });
+      } else if (step.floor) {
+        aimAt(step.floor[0]);
+        await host.call('set_floor', { id: step.floor[0], floor: step.floor[1] });
       } else if (step.fit) {
         Object.assign(camTarget, fitAll(img));
       }

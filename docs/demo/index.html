@@ -75,9 +75,13 @@
   </section>
 
   <div id="mimic-panel" hidden>
-    <div class="mimic-group">
+    <div class="mimic-group" id="mg-buttons">
       <h3>Controls</h3>
       <div id="mimic-buttons" class="mimic-btns"></div>
+    </div>
+    <div class="mimic-group" id="mg-selectors" hidden>
+      <h3>Selectors</h3>
+      <div id="mimic-selectors" class="mimic-sels"></div>
     </div>
     <div class="mimic-group" id="mg-estop" hidden>
       <h3>E-Stop</h3>
@@ -94,6 +98,10 @@
     <div class="mimic-group" id="mg-drives" hidden>
       <h3>Drives</h3>
       <div id="mimic-drives" class="mimic-motlist"></div>
+    </div>
+    <div class="mimic-group" id="mg-overloads" hidden>
+      <h3>Protection</h3>
+      <div id="mimic-overloads" class="mimic-btns"></div>
     </div>
     <div class="mimic-group">
       <h3>Motors</h3>
@@ -145,6 +153,7 @@
     function updateMimic() {
       const rel = [...engine.components.values()].filter(c =>
         c.type === 'pushbutton_no' || c.type === 'pushbutton_nc' || c.type === 'motor3' ||
+        c.type === 'selector2' || c.type === 'selector3' || c.type === 'overload' ||
         c.type === 'estop' || c.type === 'pedal' || c.type === 'brake' || c.type === 'vfd' ||
         c.type === 'floorselector' || c.type === 'floordisplay' || c.type === 'cam10');
       const sig = rel.map(c => `${c.id}:${c.type}:${c.label}:${c.type === 'floorselector' ? (c.params.floors ?? 10) : ''}`).join('|');
@@ -154,14 +163,29 @@
         const btns = rel.filter(c => c.type === 'pushbutton_no' || c.type === 'pushbutton_nc');
         const motors = byType('motor3');
 
-        $('#mimic-buttons').innerHTML = btns.map(c => {
+        const btnGrid = $('#mimic-buttons');
+        btnGrid.classList.toggle('compact', btns.length > 6);
+        $('#mg-buttons').hidden = btns.length === 0;
+        btnGrid.innerHTML = btns.map(c => {
           const rest = c.label.startsWith(c.id) ? c.label.slice(c.id.length).trim() : c.label;
           return `<div class="mimic-btn-wrap">
             <button class="mimic-btn ${c.type === 'pushbutton_nc' ? 'nc' : 'no'}" data-mimic="${esc(c.id)}"
-                    aria-label="hold ${esc(c.label)}"><span>${esc(c.id)}</span></button>
+                    title="${esc(c.label)}" aria-label="hold ${esc(c.label)}"><span>${esc(c.id)}</span></button>
             <span class="mimic-cap">${esc(rest || (c.type === 'pushbutton_nc' ? 'NC contact' : 'NO contact'))}</span>
           </div>`;
-        }).join('') || '<span class="mimic-empty">no push buttons</span>';
+        }).join('');
+
+        const sels = [...byType('selector2'), ...byType('selector3')];
+        $('#mg-selectors').hidden = sels.length === 0;
+        $('#mimic-selectors').innerHTML = sels.map(c => {
+          const opts = c.type === 'selector3' ? [['0', '0'], ['1', 'I'], ['2', 'II']] : [['0', '0'], ['1', 'I']];
+          return `<div class="mimic-sel-wrap">
+            <div class="mimic-seg" role="group" aria-label="${esc(c.label)}">
+              ${opts.map(([v, lbl]) => `<button data-msel="${esc(c.id)}:${v}">${lbl}</button>`).join('')}
+            </div>
+            <span class="mimic-cap" title="${esc(c.label)}">${esc(c.label)}</span>
+          </div>`;
+        }).join('');
 
         const estops = byType('estop');
         $('#mg-estop').hidden = estops.length === 0;
@@ -199,14 +223,16 @@
             </div>`;
         }
         if (fsel) {
-          elevHtml += `<div class="car-calls">` + Array.from({ length: floors }, (_, i) => i + 1).map(f => `
-              <button class="car-call" data-carcall="${esc(fsel.id)}:${f}">${f}</button>`).join('') + `</div>`;
+          elevHtml += `<div class="car-bank">
+            <div class="car-bank-head"><span>Car calls</span><button class="car-clear-btn" data-carclear="${esc(fsel.id)}" title="Clear all car calls">Clear</button></div>
+            <div class="car-calls">` + Array.from({ length: floors }, (_, i) => i + 1).map(f => `
+              <button class="car-call" data-carcall="${esc(fsel.id)}:${f}">${f}</button>`).join('') + `</div></div>`;
         }
         if (cam) {
-          // demo: something has to advance the car position between floors
-          elevHtml += `<div class="car-calls demo">` + Array.from({ length: floors }, (_, i) => i + 1).map(f => `
-              <button class="car-call demo" data-carmove="${esc(cam.id)}:${f}" title="move the car to floor ${f} (demo)">${f}</button>`).join('')
-            + `<span class="car-note">move car</span></div>`;
+          elevHtml += `<div class="car-bank">
+            <div class="car-bank-head"><span class="car-note">Cam pos</span></div>
+            <div class="car-calls demo">` + Array.from({ length: floors }, (_, i) => i + 1).map(f => `
+              <button class="car-call demo" data-carmove="${esc(cam.id)}:${f}" title="Jump car cam to floor ${f}">${f}</button>`).join('') + `</div></div>`;
         }
         $('#mimic-elevator').innerHTML = elevHtml;
 
@@ -232,10 +258,19 @@
         $('#mimic-panel').hidden = rel.length === 0;
       }
 
+      const trippedOls = [...engine.components.values()].filter(c => c.type === 'overload' && c.state.tripped);
+      $('#mg-overloads').hidden = trippedOls.length === 0;
+      $('#mimic-overloads').innerHTML = trippedOls.map(c =>
+        `<button class="mimic-trip-btn" data-mreset="${esc(c.id)}">⚡ ${esc(c.label)} TRIPPED · Reset</button>`).join('');
+
       for (const c of engine.components.values()) {
         if (c.type === 'pushbutton_no' || c.type === 'pushbutton_nc') {
           const el = document.querySelector(`[data-mimic="${c.id}"]`);
           if (el) el.classList.toggle('pressed', !!c.state.pressed);
+        } else if (c.type === 'selector2' || c.type === 'selector3') {
+          document.querySelectorAll(`[data-msel^="${c.id}:"]`).forEach(b => {
+            b.classList.toggle('on', b.dataset.msel.split(':')[1] === String(c.state.pos ?? '0'));
+          });
         } else if (c.type === 'estop') {
           const el = document.querySelector(`[data-mestop="${c.id}"]`);
           if (el) el.classList.toggle('tripped', !!c.state.pressed);
@@ -312,9 +347,10 @@
       // ---- car-call + move-car button states ----
       const fsel = [...engine.components.values()].find(c => c.type === 'floorselector');
       if (fsel) {
+        const activeCalls = Array.isArray(fsel.state.calls) ? fsel.state.calls : (fsel.state.floor ? [fsel.state.floor] : []);
         document.querySelectorAll('[data-carcall]').forEach(b => {
           const f = Number(b.dataset.carcall.split(':')[1]);
-          b.classList.toggle('lit', fsel.state.floor === f);
+          b.classList.toggle('lit', activeCalls.includes(f));
         });
       }
       const cam2 = [...engine.components.values()].find(c => c.type === 'cam10');
@@ -344,19 +380,28 @@
     window.addEventListener('pointerup', releaseMimicHeld);
     window.addEventListener('pointercancel', releaseMimicHeld);
 
-    // e-stop mushroom (click trips, click again twist-releases), car calls, move-car
+    // e-stop mushroom, selector pills, overload reset, car calls, move-car
     $('#mimic-panel').addEventListener('click', (e) => {
+      const selBtn = e.target.closest?.('[data-msel]');
+      if (selBtn) {
+        const [id, pos] = selBtn.dataset.msel.split(':');
+        engine.setSelector(id, pos); renderNow(); return;
+      }
+      const rstBtn = e.target.closest?.('[data-mreset]');
+      if (rstBtn) { engine.resetOverload(rstBtn.dataset.mreset); renderNow(); return; }
       const stop = e.target.closest?.('[data-mestop]');
       if (stop) {
         const c = engine.components.get(stop.dataset.mestop);
         if (c) { engine.setSwitch(c.id, !!c.state.pressed); renderNow(); }
         return;
       }
+      const clr = e.target.closest?.('[data-carclear]');
+      if (clr) { engine.setSelector(clr.dataset.carclear, 0); renderNow(); return; }
       const call = e.target.closest?.('[data-carcall]');
       if (call) {
         const [id, f] = call.dataset.carcall.split(':');
         const c = engine.components.get(id);
-        if (c) { engine.setSelector(id, c.state.floor === Number(f) ? 0 : Number(f)); renderNow(); }
+        if (c) { engine.setSelector(id, Number(f), { toggle: true }); renderNow(); }
         return;
       }
       const move = e.target.closest?.('[data-carmove]');
@@ -470,7 +515,7 @@
       if (copEl) {
         const [id, f] = copEl.dataset.copfloor.split(':');
         const c = engine.components.get(id);
-        if (c) { engine.setSelector(id, c.state.floor === Number(f) ? 0 : Number(f)); renderNow(); }
+        if (c) { engine.setSelector(id, Number(f), { toggle: true }); renderNow(); }
         return;
       }
       const sel3El = e.target.closest?.('[data-toggle3]');

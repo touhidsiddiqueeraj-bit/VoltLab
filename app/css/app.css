@@ -146,6 +146,15 @@ select { max-width: 150px; }
   gap: 2px;
   box-shadow: 0 10px 28px rgba(0,0,0,.35);
   z-index: 40;
+  white-space: normal;
+}
+.zoom-label {
+  padding: 0 7px;
+  font: 600 11px var(--mono, monospace);
+  color: var(--dim);
+  min-width: 44px;
+  text-align: center;
+  user-select: none;
 }
 .menu-pop hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
 .menu-pop button {
@@ -210,7 +219,9 @@ aside h2 {
 #canvas { display: block; }
 input[type=range]#zoom-slider { padding: 0 4px; height: 22px; }
 #canvas .grid-dot { fill: var(--grid-dot); }
-#canvas .wire { fill: none; stroke: var(--wire-off); stroke-width: 2.4; stroke-linejoin: round; }
+#canvas .wire { fill: none; stroke: var(--wire-off); stroke-width: 2.4; stroke-linejoin: round; pointer-events: none; }
+#canvas .wire-hit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; pointer-events: stroke; }
+#canvas .wire.selected { stroke: var(--accent2) !important; stroke-width: 3.2; stroke-dasharray: 6 3; }
 #canvas .wire.hot { filter: url(#glow); }
 #canvas .wire.hot.ph-L1 { stroke: var(--ph-L1); }
 #canvas .wire.hot.ph-L2 { stroke: var(--ph-L2); }
@@ -218,6 +229,8 @@ input[type=range]#zoom-slider { padding: 0 4px; height: 22px; }
 #canvas .wire.hot.ph-N  { stroke: var(--ph-N); }
 #canvas .wire.hot.ph-mix { stroke: var(--wire-mix); }
 #canvas .wire.pending { stroke: var(--accent2); stroke-dasharray: 6 4; }
+#canvas .ghost-sym { opacity: 0.55; pointer-events: none; }
+#canvas-wrap.panning, #canvas-wrap.panning * { cursor: grabbing !important; }
 #canvas .terminal { cursor: crosshair; }
 #canvas .terminal { transition: r .08s; }
 #canvas .terminal:hover { r: 7; }
@@ -287,10 +300,21 @@ input[type=range]#zoom-slider { padding: 0 4px; height: 22px; }
 .insp-type { color: var(--dim); font-size: 11px; margin-bottom: 10px; }
 .param-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .param-row label { flex: 1; font-size: 12px; color: var(--dim); }
-.param-row input { width: 70px; cursor: text; }
+.param-row input { width: 84px; cursor: text; }
 .param-row .unit { color: var(--dim); font-size: 11px; width: 24px; }
 .insp-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
 .insp-actions button { font-size: 12px; padding: 3px 8px; }
+.insp-wires { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 8px; }
+.insp-wires h2 { margin-top: 0; }
+.insp-wire-list { display: flex; flex-direction: column; gap: 4px; max-height: 170px; overflow-y: auto; }
+.insp-wire-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font: 11px var(--mono, monospace); padding: 3px 6px;
+  border-radius: 5px; background: var(--panel2); border: 1px solid var(--line);
+}
+.insp-wire-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insp-wire-row button { padding: 1px 6px; font-size: 11px; color: var(--bad-text); border-color: transparent; background: transparent; }
+.insp-wire-row button:hover { background: var(--bad-bg); }
 .thermal-bar { height: 7px; background: var(--panel2); border-radius: 4px; overflow: hidden; margin: 4px 0 10px; }
 .thermal-bar > div { height: 100%; background: linear-gradient(90deg, var(--ok), var(--accent), var(--bad)); }
 
@@ -346,7 +370,7 @@ input[type=range]#zoom-slider { padding: 0 4px; height: 22px; }
 }
 .mcp-dot.idle { background: var(--dim); }
 .mcp-dot.active { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
-.mcp-pop { min-width: 360px; max-width: 420px; font-size: 12px; }
+.mcp-pop { min-width: 360px; max-width: min(540px, calc(100vw - 24px)); font-size: 12px; }
 #menu-mcp .menu-pop { left: auto; right: 0; }
 .mcp-row { display: flex; justify-content: space-between; gap: 16px; padding: 2px 4px; }
 .mcp-row .k { color: var(--dim); }
@@ -401,7 +425,7 @@ dialog#legend-dialog::backdrop { background: rgba(0,0,0,.55); }
 /* ---------- tutorial ---------- */
 #tut-overlay {
   position: fixed; inset: 0; z-index: 100;
-  background: rgba(5,8,12,0.55);
+  background: transparent;
   pointer-events: none; /* the UI under the dim stays clickable */
 }
 #tut-spot {
@@ -435,14 +459,16 @@ dialog#legend-dialog::backdrop { background: rgba(0,0,0,.55); }
 /* ---------- operator panel (mimic buttons + motor display) ---------- */
 #mimic-panel {
   display: flex;
-  gap: 28px;
+  gap: 20px;
   align-items: stretch;
   padding: 8px 14px 10px;
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
 }
 #mimic-panel[hidden] { display: none; }
-.mimic-group { display: flex; flex-direction: column; gap: 6px; }
+.mimic-group { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+.mimic-group[hidden] { display: none; }
+.mimic-group + .mimic-group:not([hidden]) { border-left: 1px solid var(--line); padding-left: 18px; }
 .mimic-group h3 {
   margin: 0;
   font-size: 9.5px;
@@ -451,8 +477,38 @@ dialog#legend-dialog::backdrop { background: rgba(0,0,0,.55); }
   text-transform: uppercase;
   color: var(--dim);
 }
-.mimic-btns, .mimic-motlist { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; }
+.mimic-btns, .mimic-motlist, .mimic-sels { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.mimic-btns.compact {
+  display: grid;
+  grid-template-columns: repeat(5, auto);
+  gap: 6px 8px;
+}
+.mimic-btns.compact .mimic-btn-wrap { min-width: 42px; gap: 2px; }
+.mimic-btns.compact .mimic-btn { width: 38px; height: 38px; padding: 0; font-size: 10.5px; border-width: 2px; }
+.mimic-btns.compact .mimic-cap { font-size: 9px; max-width: 48px; }
 .mimic-empty { font-size: 11.5px; color: var(--dim); padding-top: 10px; }
+
+/* selector switch pills in operator console */
+.mimic-sel-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.mimic-seg {
+  display: inline-flex; border: 1px solid var(--line); border-radius: 7px;
+  overflow: hidden; background: var(--panel2);
+}
+.mimic-seg button {
+  border: 0; border-radius: 0; padding: 5px 9px; font: 700 11px var(--mono, monospace);
+  color: var(--dim); background: transparent; min-width: 28px;
+}
+.mimic-seg button + button { border-left: 1px solid var(--line); }
+.mimic-seg button.on { background: var(--accent2); color: #0d1117; }
+.mimic-seg button:active { transform: none; }
+
+/* overload trip reset pill */
+.mimic-trip-btn {
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+  border-radius: 8px; border: 1.5px solid var(--bad); background: var(--bad-bg);
+  color: var(--bad-text); font: 700 11px var(--mono, monospace); cursor: pointer;
+}
+.mimic-trip-btn:hover { filter: brightness(1.1); }
 
 /* round push buttons, like a real control-station panel */
 .mimic-btn-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 58px; }
@@ -599,17 +655,21 @@ dialog#legend-dialog::backdrop { background: rgba(0,0,0,.55); }
 .car-arrow { font-size: 15px; color: #2a2f38; line-height: 1; }
 .car-arrow.up.lit { color: var(--ok); text-shadow: 0 0 10px rgba(56, 193, 114, .6); }
 .car-arrow.down.lit { color: var(--accent2, #4fc3f7); text-shadow: 0 0 10px rgba(79, 195, 247, .6); }
-.car-calls { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; max-width: 320px; }
+.car-bank { display: flex; flex-direction: column; gap: 3px; }
+.car-bank-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 9.5px; color: var(--dim); letter-spacing: .5px; text-transform: uppercase; }
+.car-clear-btn { padding: 1px 6px; font-size: 9.5px; border-radius: 4px; color: var(--dim); }
+.car-calls { display: grid; grid-template-columns: repeat(5, 26px); gap: 4px; align-items: center; }
 .car-call {
-  width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid var(--line);
+  width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 1.5px solid var(--line);
   background: var(--panel2); color: var(--dim);
   font: 700 11px var(--mono, monospace); cursor: pointer; transition: all .1s;
+  display: grid; place-items: center;
 }
 .car-call:hover { border-color: var(--accent); color: var(--text); }
 .car-call.lit { background: var(--accent); border-color: var(--accent); color: #10151d; box-shadow: 0 0 10px rgba(255,180,84,.4); }
 .car-call.demo.lit { background: var(--accent2); border-color: var(--accent2); }
 .car-call:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
-.car-note { font-size: 9.5px; color: var(--dim); writing-mode: vertical-rl; }
+.car-note { font-size: 9.5px; color: var(--dim); }
 
 /* slim, themed scrollbars */
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
@@ -683,7 +743,7 @@ dialog#save-dialog::backdrop { background: rgba(0,0,0,.55); }
   /* declutter: the number field hides (⏩ keeps its value), the slider hides
      (pinch + the −/+ buttons remain) — keeps the toolbar to two usable rows */
   #advance-sec { display: none; }
-  #zoom-slider { display: none; }
+  #zoom-slider, #zoom-label { display: none; }
 
   #statusbar { flex-wrap: wrap; row-gap: 2px; }
   #st-api { display: none; }

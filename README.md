@@ -65,12 +65,12 @@ browser** — enable *Settings → Pages → Deploy from branch → `main` → `
 
 ```bash
 git clone https://github.com/touhidsiddiqueeraj-bit/VoltLab.git
-cd voltlab
+cd VoltLab
 
-npm install            # once — installs Electron only
+npm run serve          # browser mode → http://127.0.0.1:8123  (zero npm dependencies)
 
-npm run serve          # browser mode → http://127.0.0.1:8123  (auto-loads the DOL demo)
-# or
+# Optional — only needed if running the local Electron window:
+npm install
 npm start              # Electron desktop window (same app, same API)
 ```
 
@@ -197,10 +197,10 @@ Exports and saved circuits are written to the OS data directory — never inside
 
 | | Path |
 |---|---|
-| Linux | `~/.config/voltlab/exports`, `~/.config/voltlab/circuits` |
-| Windows | `%APPDATA%\voltlab\exports`, `%APPDATA%\voltlab\circuits` |
-| macOS | `~/Library/Application Support/voltlab/exports`, `.../circuits` |
-| `node server.js` | a writable checkout keeps writing `exports/` and `circuits/` in place, as always |
+| Linux | `~/.config/voltlab/exports`, `~/.config/voltlab/circuits`, `~/.config/voltlab/mcp/server.mjs` |
+| Windows | `%APPDATA%\voltlab\exports`, `%APPDATA%\voltlab\circuits`, `%APPDATA%\voltlab\mcp\server.mjs` |
+| macOS | `~/Library/Application Support/voltlab/exports`, `.../circuits`, `.../mcp/server.mjs` |
+| `node server.js` | writable checkout uses `exports/`, `circuits/`, and its own `<install>/mcp/server.mjs` |
 
 The Electron log line `exports → …` prints the exact location at startup.
 
@@ -213,53 +213,57 @@ perform the action.
 
 ![Interactive tutorial with spotlight and completion gate](docs/media/tutorial.png)
 
-## Tests & packaging
+## Tests & CI/CD
 
 ```bash
-npm test                        # engine + circuit + local-host tests + MCP end-to-end (63 tests)
+npm test                        # engine + circuits + features + local-api + packaging + MCP e2e (70 tests)
 node --test test/dol.test.mjs   # just the DOL physics scenario (14 tests)
-npm start -- --smoke            # Electron headless self-test → prints SMOKE OK
-npm start -- --screenshot=out.png   # load demo, capture PNG, exit
-npm run package                 # unpackaged build for the current OS → dist/
-npm run dist                    # installers for the current OS (electron-builder)
+npm run test:mcp                # MCP JSON-RPC end-to-end (24 checks)
+npm run check:syntax            # syntax-check all JS/ESM modules
+npm start -- --smoke            # optional: local Electron headless self-test → SMOKE OK
 ```
 
-### Installers & CI
+### CI/CD pipeline & GitHub Electron build worker
 
-Every push of a `v*` tag (or *Actions → Release → Run workflow*) builds signed-off
-installers on all three desktops and attaches them to a draft GitHub Release
-([latest release](https://github.com/touhidsiddiqueeraj-bit/VoltLab/releases/latest)):
+Desktop Electron compilation and packaging run in **GitHub Actions** instead of local developer builds:
+
+- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** on every push to `main`, pull request, or manual dispatch, verifies JS syntax, confirms `docs/demo/` matches source, builds the offline web bundle, runs all **70 tests** across Node 18/20/22, and dispatches the reusable cross-platform worker in `unpackaged` mode (uploading CI build bundles and running `xvfb-run --smoke` on Linux).
+- **Build worker ([`.github/workflows/electron-worker.yml`](.github/workflows/electron-worker.yml)):** reusable `workflow_call` matrix across `ubuntu-latest`, `windows-latest`, and `macos-latest` runners executing `npm run ci:build` (`electron-builder --publish never`), checking bundled `mcp/server.mjs`, and verifying packaged Linux boot + `userData` MCP staging.
+- **Release CD ([`.github/workflows/release.yml`](.github/workflows/release.yml)):** on every `v*` tag push (or *Actions → Release → Run workflow*), invokes the worker matrix in `installers` mode, packages the offline web bundle, generates `SHA256SUMS.txt`, and attaches all artifacts to a GitHub Release ([latest release](https://github.com/touhidsiddiqueeraj-bit/VoltLab/releases/latest)):
 
 | Platform | Artifacts |
 |---|---|
 | Windows | `VoltLab-Setup-x.y.z-x64.exe` (NSIS installer) + `VoltLab-Portable-x.y.z-x64.exe` |
 | macOS | `VoltLab-x.y.z-arm64.dmg` (Apple Silicon) + `VoltLab-x.y.z.dmg` (Intel, x64) — unsigned, right-click → Open |
 | Linux | `VoltLab-x.y.z-x86_64.AppImage` + `voltlab_x.y.z_amd64.deb` |
-| Android | `VoltLab-x.y.z.apk` — the **full editor** offline (Tier 2, [details](docs/apk.md)); built locally with Capacitor + a release key |
+| Web (offline) | `VoltLab-offline-x.y.z.tar.gz` — self-contained browser editor (`?local=1`) |
+| Checksums | `SHA256SUMS.txt` |
+| Android | `VoltLab-x.y.z.apk` — built with Capacitor ([details](docs/apk.md)) |
 
-Plain `git tag v1.3.1 && git push --tags` is all it takes to cut a release.
+Plain `git tag v1.3.2 && git push --tags` triggers the full CI/CD release pipeline.
 
 - Engine tests drive the real DOL scenario headlessly: pick-up, seal-in, trip timing,
   phase loss, fuse blowing — no browser involved.
 - `test/mcp.e2e.mjs` spawns the real HTTP host **and** the real MCP stdio server, then
   drives the full user scenario purely through `tools/call` (24 checks).
-- `test/packaging.test.mjs` pins the read-only-install behaviour that the v1.3.0 AppImage
-  tripped over: exports and saves must fall back to writable user dirs, never crash.
+- `test/packaging.test.mjs` pins read-only-install fallbacks, dynamic `/api/health`
+  `mcpScript` resolution, and the mobile fit floor.
 
 ## Project layout
 
 ```
-sim/devices.js    device registry: terminals, params, defaults (shared by engine & renderer)
-sim/engine.js     the solver: per-tick DSU netlist, phase propagation, thermal model
-sim/api.js        tool catalog + dispatcher — single source of truth for HTTP and MCP
-server.js         dependency-free HTTP host: static app/, /api/*, SSE state stream
-app/              the web UI (IEC SVG symbols, palette, wiring, inspector, log drawer)
-electron/main.mjs Electron shell (+ --smoke / --screenshot / --headless / --check modes)
-mcp/server.mjs    MCP stdio server → proxies tools/call to the HTTP API
-circuits/         circuit library (7 examples, JSON)
-scripts/          generator for the 10-floor elevator circuit + demo-page sync
-test/             engine tests + example-circuit tests + MCP end-to-end
-docs/             GitHub Pages site: landing page + live demo + deep-dive docs
+.github/workflows/ CI, Release CD, and reusable cross-platform Electron build worker
+sim/devices.js     device registry: terminals, params, defaults (shared by engine & renderer)
+sim/engine.js      the solver: per-tick DSU netlist, phase propagation, thermal model
+sim/api.js         tool catalog + dispatcher — single source of truth for HTTP and MCP
+server.js          dependency-free HTTP host: static app/, /api/*, SSE state stream
+app/               the web UI (IEC SVG symbols, palette, wiring, inspector, log drawer)
+electron/main.mjs  Electron shell (+ --smoke / --screenshot / --headless / --check modes)
+mcp/server.mjs     MCP stdio server → proxies tools/call to the HTTP API
+circuits/          circuit library (7 examples, JSON)
+scripts/           demo-page sync, syntax verification, offline bundle & APK build scripts
+test/              engine, circuit, feature, local-host, packaging & MCP E2E tests
+docs/              GitHub Pages site: landing page + live demo + deep-dive docs
 ```
 
 ## Environment variables
@@ -269,6 +273,7 @@ docs/             GitHub Pages site: landing page + live demo + deep-dive docs
 | `VOLTLAB_PORT` | Server port (default 8123; Electron prints its port if 8123 was taken) |
 | `VOLTLAB_AUTOLOAD=none` | Start with an empty canvas instead of the DOL demo |
 | `VOLTLAB_URL` | MCP bridge → app URL (default `http://127.0.0.1:8123`) |
+| `VOLTLAB_MCP_SCRIPT` | Override the MCP script path advertised by `/api/health` and the MCP panel |
 | `VOLTLAB_EXPORTS_DIR` | Override where `node server.js` writes exports (packaged apps always use the OS data dir) |
 | `VL_CHROMIUM_FLAGS` | Comma-separated extra Chromium switches for the Electron shell |
 

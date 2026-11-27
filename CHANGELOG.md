@@ -4,6 +4,70 @@ All notable changes to VoltLab are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed — CI/CD Electron worker & MCP path portability
+
+- **GitHub Actions CI/CD pipeline & reusable Electron worker:**
+  - Replaced manual local Electron compile scripts (`package`, `dist`, `dist:win`,
+    `dist:mac`, `dist:linux`) with a CI/CD pipeline built around a reusable cross-platform
+    GitHub Actions worker ([`.github/workflows/electron-worker.yml`](.github/workflows/electron-worker.yml))
+    targeting `ubuntu-latest`, `windows-latest`, and `macos-latest`.
+  - Upgraded [`.github/workflows/ci.yml`](.github/workflows/ci.yml) to check JS/ESM syntax
+    (`npm run check:syntax` / `scripts/check-syntax.mjs`), enforce `docs/demo/` sync, build
+    the offline web bundle, run all 70 tests across Node 18/20/22, and invoke the Electron
+    worker in `unpackaged` mode with Linux `xvfb-run --smoke` and staged-MCP verification.
+  - Upgraded [`.github/workflows/release.yml`](.github/workflows/release.yml) to invoke the
+    worker in `installers` mode, attach `VoltLab-offline-*.tar.gz`, and generate unified
+    `SHA256SUMS.txt` checksums for releases (`package-lock.json` synced to `1.3.1` for `npm ci`).
+- **MCP script path resolution (`server.js`, `electron/main.mjs`, `app/js/main.js`, `app/css/app.css`):**
+  - Replaced the invalid `'/mcp/server.mjs'` UI default and fixed packaged/ephemeral mount
+    breakage by resolving the active install's real `mcp/server.mjs` dynamically (supporting
+    `VOLTLAB_MCP_SCRIPT`) in `/api/health`, staging an up-to-date copy inside `userData`
+    (`userData/mcp/server.mjs`) for packaged Electron apps, syncing `#mcp-config` on open/poll,
+    and refreshing `docs/media/mcp-panel.png` without personal directories (`70` total tests).
+
+### Fixed — elevator automation, solver & UI bugs
+
+- **Elevator car deadlock & auto-travel (`elevator-cop`, `elevator-10floor`, `elevator-2floor`):**
+  - `cam10` upgraded to a 5-deck floor cam with Deck E (`P1..10 → UP/DN`) for automatic
+    up/down direction demand and optional hoist motor coupling (`params.motor`,
+    `params.floor_time`) so `M1` drives `CAM1` floor-by-floor automatically (locking cleanly
+    when `KM_run` drops while the rotor coasts down).
+  - `floorselector` (`CS1`) now supports multi-floor car calls (`state.calls`) and
+    auto-clears served calls on arrival when bound to `CAM1` (`params.cam`), eliminating
+    the post-arrival lockup where `K(n).21-22` stayed open and deadlocked all hall calls.
+  - `elevator-2floor` limit switches (`S3`, `S4`) now automatically engage at travel ends
+    when the hoist runs to top/bottom while keeping manual testing intact.
+  - Regenerated `elevator-10floor.json` and `elevator-cop.json` (plus cleaned wire routing
+    in `dol-starter.json`, `timer-sequence.json`, and `elevator-2floor.json`) to eliminate
+    overlapping components (`KP`/`R1`, `KK1`/`S0`, `M1`/`S1`, `KT1`/`H3`).
+- **UI & Console fixes:**
+  - Fixed `.mimic-group[hidden]` CSS specificity bug that left empty `E-STOP`, `PEDALS`,
+    `CAR`, and `DRIVES` headers visible on unrelated circuits.
+  - Fixed `#menu-mcp` hint text clipping (`white-space: normal` on `.menu-pop`).
+  - Fixed Inspector DOM thrashing at 10 Hz so parameter inputs keep focus while running,
+    added support for string `id`-typed parameters (`brake.motor`, `cam10.motor`,
+    `floorselector.cam`), wire selection/disconnect (`Del` or Inspector `✕`), and cleared
+    stale Inspector views when deleting components.
+  - Fixed `#circuit-select` dropdown snapping back mid-selection on 10 Hz SSE ticks and
+    wired direct circuit switching on change.
+  - Fixed canvas push buttons getting stuck held when pointer released outside `#canvas-wrap`.
+  - Fixed SVG symbols: red `estop` mushroom (replacing invalid CSS `radial-gradient` SVG
+    fill), vertical `VNCBLADE` for vertical NC contacts, `selector3` P2 contact rendering,
+    `contactor` `43` label, `vfd`/`floordisplay` terminal stubs, and `cam10` 5-deck enclosure.
+  - Fixed `tutorial.js` offline/local-mode transport, gate label reset, Step 8 overload
+    trip gate condition, and `#tut-overlay` double-dimming.
+  - Fixed `sim/engine.js`: `t=0` spurious `M1 STOPPED` log, duplicate auto-placed labels,
+    `serialize()` preserving `cam10.position` / `floorselector.calls` / `description` / `demo`,
+    parallel `pedal` `Math.max` analog reference, and stopped `vfd` `dir: 0`.
+- **UI improvements:**
+  - Added selector switches (`selector2`, `selector3`) and tripped overload quick-reset
+    pills to the device-driven Operator Console.
+  - Redesigned elevator controls in the console with a compact `2×5` hall-call pad, multi-call
+    Car keypad with `Clear`, horizontal `Cam pos` override, zoom `%` readout, Space/middle-mouse
+    panning, and component ghost preview while placing.
+
 ## [1.3.1] — 2026-10-25
 
 ### Fixed — the packaging round (AppImage crash, Android 15 overlap, phone ergonomics)

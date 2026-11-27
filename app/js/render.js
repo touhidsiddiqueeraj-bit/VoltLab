@@ -84,7 +84,11 @@ export function renderScene(svg, snapshot, ui, rotorAngles) {
     const na = netById.get(w.netA);
     w._netPhases = na ? na.phases : [];
     const { cls, hot } = wirePhaseClass(w);
-    wsvg += `<path class="wire${hot ? ' hot' : ' cold'}${cls}" d="${d}" ${hot ? 'filter="url(#glow)"' : ''}/>`;
+    const sel = ui.selectedWire &&
+      ((ui.selectedWire.from === w.from && ui.selectedWire.to === w.to) ||
+       (ui.selectedWire.from === w.to && ui.selectedWire.to === w.from));
+    wsvg += `<path class="wire${hot ? ' hot' : ' cold'}${cls}${sel ? ' selected' : ''}" d="${d}" ${hot ? 'filter="url(#glow)"' : ''}/>`;
+    wsvg += `<path class="wire-hit" data-wire-from="${w.from}" data-wire-to="${w.to}" d="${d}"/>`;
   }
   setLayer(svg, 'wires-layer', wsvg);
 
@@ -169,8 +173,11 @@ export function renderScene(svg, snapshot, ui, rotorAngles) {
       gsvg += `<path class="wire pending" d="M ${p.x} ${p.y} L ${p.x} ${midY} L ${q.x} ${midY} L ${q.x} ${q.y}"/>`;
     }
   }
-  if (ui.placing) {
-    gsvg += `<text x="${ui.cursor.x + 14}" y="${ui.cursor.y - 10}" font-size="11" fill="#4fc3f7">click to place ${ui.placing}</text>`;
+  if (ui.placing && SYMBOLS[ui.placing]) {
+    const spec = DEVICE_TYPES[ui.placing];
+    const ghostComp = { id: 'ghost', type: ui.placing, label: spec?.defaults?.label || ui.placing, x: ui.cursor.x, y: ui.cursor.y, params: {} };
+    gsvg += `<g class="ghost-sym">${SYMBOLS[ui.placing](ghostComp, { closed: false, energized: false, pressed: false, lit: false, blown: [false, false, false], pos: '0', speed: 0, tripped: false, thermal: 0, done: false, on: false, position: 1, value: 0, floor: 0, calls: [], up: false, down: false, freq: 0, running: false, dir: 0, fault: '' })}</g>`;
+    gsvg += `<text x="${ui.cursor.x + 12}" y="${ui.cursor.y - 10}" font-size="11" fill="#4fc3f7">click to place ${spec?.label || ui.placing}</text>`;
   }
   setLayer(svg, 'ghost-layer', gsvg);
 }

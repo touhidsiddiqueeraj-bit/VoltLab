@@ -154,3 +154,43 @@ test('mobile fit floor: a phone-sized fit clamps to >= 0.7, desktop fits fully',
   assert.ok(Math.abs(clamped(phone) - FIT_FLOOR) < 1e-9, 'phone clamps at the floor');
   assert.ok(clamped(desktop) > 0.5, 'desktop keeps the true fit');
 });
+
+// ---------- MCP script path resolution ----------
+
+test('createHost: /api/health resolves MCP script dynamically to this install', async () => {
+  const exportsDir = path.join(tmpDir(), 'exports');
+  const host = await createHost({ port: 0, exportsDir });
+  try {
+    const expected = fs.realpathSync(path.resolve(__dirname, '..', 'mcp', 'server.mjs'));
+    assert.equal(host.mcpScript, expected);
+    assert.ok(fs.existsSync(host.mcpScript));
+
+    const res = await fetch(`${host.url}/api/health`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.mcpScript, expected);
+  } finally {
+    host.stop();
+    fs.rmSync(path.dirname(exportsDir), { recursive: true, force: true });
+  }
+});
+
+test('createHost: custom mcpScript option overrides packaged mount paths in /api/health', async () => {
+  const root = tmpDir();
+  const exportsDir = path.join(root, 'exports');
+  const stagedMcp = path.join(root, 'mcp', 'server.mjs');
+  fs.mkdirSync(path.dirname(stagedMcp), { recursive: true });
+  fs.copyFileSync(path.resolve(__dirname, '..', 'mcp', 'server.mjs'), stagedMcp);
+
+  const host = await createHost({ port: 0, exportsDir, mcpScript: stagedMcp });
+  try {
+    assert.equal(host.mcpScript, path.resolve(stagedMcp));
+    const res = await fetch(`${host.url}/api/health`);
+    const body = await res.json();
+    assert.equal(body.mcpScript, path.resolve(stagedMcp));
+    assert.ok(fs.existsSync(body.mcpScript));
+  } finally {
+    host.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

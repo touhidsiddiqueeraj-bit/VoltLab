@@ -90,8 +90,7 @@ tier, v1.1.0); Tier 2 wraps the full editor (v1.2.0).
 | Performance | per-tick union-find solver — no problem in a WebView |
 | Play Store | not required for sideloading; signing key + console if you want it there |
 
-## CI for the APK
+## CI for desktop & APK builds
 
-The desktop installers build on tag push via `.github/workflows/release.yml`.
-The APK is built locally with `scripts/build-apk.sh` (keystore + SDK are not
-in CI); the release process attaches it to the same GitHub Release.
+Desktop installers and per-commit Electron verification run automatically in GitHub Actions via `.github/workflows/ci.yml` and `.github/workflows/release.yml`, backed by the reusable cross-platform `.github/workflows/electron-worker.yml` workflow (`ubuntu-latest`, `windows-latest`, `macos-latest`).
+The Android APK is built locally with `scripts/build-apk.sh` (keystore + Android SDK are not stored in CI); the release process attaches it alongside the CI-built desktop installers and `SHA256SUMS.txt`.

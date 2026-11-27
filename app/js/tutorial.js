@@ -60,8 +60,14 @@ function show(step, snapshot) {
   $('#tut-text').innerHTML = typeof step.text === 'function' ? step.text(snapshot) : step.text;
   spotlight(step.spot);
   const gate = $('#tut-gate');
-  if (step.until) { gate.classList.remove('hidden'); $('#tut-next').disabled = true; }
-  else { gate.classList.add('hidden'); $('#tut-next').disabled = false; }
+  if (step.until) {
+    gate.textContent = '👆 do this to continue';
+    gate.classList.remove('hidden');
+    $('#tut-next').disabled = true;
+  } else {
+    gate.classList.add('hidden');
+    $('#tut-next').disabled = false;
+  }
   if (step.action) setTimeout(() => step.action(snapshot), 50);
 }
 
@@ -154,11 +160,10 @@ const STEPS = [
            Make sure simulation is running (▶ Run in the toolbar).`,
     spot: '#toolbar',
     run: async () => {
-      await window.__voltlab ? null : null;
-      await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tool: 'load_circuit', args: { name: 'dol-starter' } }) });
-      await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tool: 'sim_control', args: { action: 'run' } }) });
+      if (window.__voltlab?.call) {
+        await window.__voltlab.call('load_circuit', { name: 'dol-starter' });
+        await window.__voltlab.call('sim_control', { action: 'run' });
+      }
       await sleep(600);
     }
   },
@@ -180,7 +185,7 @@ const STEPS = [
            START again — the motor draws locked-rotor current and the thermal overload
            KK1 heats up (watch its bar) until it trips, ~15 s.`,
     spot: '#menu-faults',
-    until: (evt, snap) => evt?.detail?.tool === 'inject_fault' && kk1(snap).tripped
+    until: (evt, snap) => !!kk1(snap).tripped
   },
   {
     text: `<b>Tripped!</b> The contactor dropped and the red H3 lamp is lit. Click the red

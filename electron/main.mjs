@@ -210,6 +210,30 @@ async function runSmoke(host) {
   console.log('SMOKE OK — full DOL scenario passed inside Electron');
 }
 
+// Resolve the MCP stdio entrypoint for /api/health and the MCP config panel.
+// Packaged installs (AppImage squashfs, Windows Portable temp extract, Program
+// Files) mount the app inside ephemeral or read-only paths, so stage a stable
+// writable copy inside userData (`mcp/server.mjs` only uses Node built-ins).
+function resolveMcpScript(dataDir) {
+  if (process.env.VOLTLAB_MCP_SCRIPT) return path.resolve(process.env.VOLTLAB_MCP_SCRIPT);
+  const bundled = path.join(__dirname, '..', 'mcp', 'server.mjs');
+  if (!app.isPackaged) {
+    try { return fs.realpathSync(bundled); } catch { return bundled; }
+  }
+  try {
+    const dest = path.join(dataDir, 'mcp', 'server.mjs');
+    const src = fs.readFileSync(bundled, 'utf8');
+    const cur = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf8') : null;
+    if (cur !== src) {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, src, 'utf8');
+    }
+    return dest;
+  } catch {
+    return bundled;
+  }
+}
+
 app.whenReady().then(async () => {
   try {
     // Writable data lives in userData — packaged installs (AppImage, Program
@@ -218,7 +242,8 @@ app.whenReady().then(async () => {
     const dataDir = app.getPath('userData');
     const dataOpts = {
       exportsDir: path.join(dataDir, 'exports'),
-      userCircuitsDir: path.join(dataDir, 'circuits')
+      userCircuitsDir: path.join(dataDir, 'circuits'),
+      mcpScript: resolveMcpScript(dataDir)
     };
     // port 8123, fall back to a random free port if occupied
     let host;

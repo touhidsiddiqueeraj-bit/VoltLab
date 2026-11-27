@@ -257,15 +257,39 @@ test('cop: car call from the panel dispatches and serves the floor', () => {
   assert.equal(st(e, 'FD1').up, false, 'arrow released');
 });
 
-test('cop: held car call keeps the floor relay in until cancelled', () => {
+test('cop: served car call auto-clears on arrival and never deadlocks subsequent calls', () => {
   const e = load('elevator-cop');
   e.setSelector('CS1', 5);
+  e.advance(9);
+  assert.equal(st(e, 'CAM1').position, 5, 'car arrived at floor 5 automatically');
+  assert.equal(st(e, 'K5').energized, false, 'floor 5 relay released on arrival');
+  assert.deepEqual(st(e, 'CS1').calls, [], 'car call 5 auto-cleared');
+  // Subsequent hall call S8 must dispatch cleanly without needing manual cancel
+  e.pressButton('S8');
+  e.advance(0.2);
+  e.pressButton('S8', false);
   e.advance(2.2);
-  for (let f = 2; f <= 5; f++) { e.setPosition('CAM1', f); e.advance(0.3); }
-  assert.equal(st(e, 'K5').energized, true, 'maintained call keeps K5 in');
-  e.setSelector('CS1', 0); // cancel
-  e.step(0.1);
-  assert.equal(st(e, 'K5').energized, false, 'cancelling the call drops the relay');
+  assert.equal(st(e, 'K8').energized, true, 'hall call 8 latched after car call');
+  assert.equal(st(e, 'KM_run').energized, true, 'dispatched to floor 8 (no deadlock)');
+  e.advance(6);
+  assert.equal(st(e, 'CAM1').position, 8, 'arrived at floor 8');
+  assert.equal(st(e, 'FD1').floor, 8, 'indicator shows floor 8');
+});
+
+test('cop: multi-floor car calls serve all floors in sequence and down calls reverse', () => {
+  const e = load('elevator-cop');
+  e.setSelector('CS1', 3);
+  e.setSelector('CS1', 6);
+  assert.deepEqual(st(e, 'CS1').calls, [3, 6]);
+  e.advance(6.5);
+  assert.equal(st(e, 'CAM1').position, 3, 'stopped at floor 3');
+  assert.deepEqual(st(e, 'CS1').calls, [6], 'floor 3 cleared, floor 6 remains');
+  e.advance(8);
+  assert.equal(st(e, 'CAM1').position, 6, 're-dispatched and arrived at floor 6');
+  assert.deepEqual(st(e, 'CS1').calls, [], 'all car calls served');
+  e.setSelector('CS1', 2);
+  e.advance(9);
+  assert.equal(st(e, 'CAM1').position, 2, 'reversed automatically down to floor 2');
 });
 
 test('cop: emergency stop drops the whole control chain mid-travel', () => {
@@ -288,4 +312,37 @@ test('cop: original hall buttons still work alongside the car panel', () => {
   e.advance(2.2);
   assert.equal(st(e, 'K3').energized, true, 'hall call 3 latched');
   assert.equal(st(e, 'KM_run').energized, true, 'dispatched');
+});
+
+test('setParam accepts id-typed parameters (brake.motor, cam10.motor) and serialize preserves cam/calls', () => {
+  const e = load('elevator-cop');
+  e.setParam('CAM1', 'motor', 'M1');
+  e.setPosition('CAM1', 4);
+  e.setSelector('CS1', 7);
+  const ser = e.serialize('cop-rt');
+  const e2 = new Engine();
+  e2.loadCircuit(ser, 'cop-rt');
+  assert.equal(st(e2, 'CAM1').position, 4, 'cam10 position preserved across save/load');
+  assert.deepEqual(st(e2, 'CS1').calls, [7], 'floorselector calls preserved across save/load');
+
+  // parallel pedals take max reference instead of last overwriting with 0
+  const ep = new Engine();
+  ep.addComponent({ type: 'supply3', id: 'X1' });
+  ep.addComponent({ type: 'vfd', id: 'U1' });
+  ep.addComponent({ type: 'pedal', id: 'P1' });
+  ep.addComponent({ type: 'pedal', id: 'P2' });
+  for (const w of [['X1.L1', 'U1.L1'], ['X1.L2', 'U1.L2'], ['X1.L3', 'U1.L3'],
+    ['X1.L1', 'U1.FWD'], ['X1.N', 'U1.COM'], ['P1.R+', 'U1.R+'], ['P2.R+', 'U1.R+']]) {
+    ep.connect(...w);
+  }
+  ep.setPedal('P1', 0.8);
+  ep.setPedal('P2', 0);
+  ep.advance(3);
+  assert.ok(st(ep, 'U1').freq > 35, `parallel pedal P1=0.8 not overwritten by P2=0 (got ${st(ep, 'U1').freq} Hz)`);
+
+  // distinct default labels when placing multiple components of same type
+  const el = new Engine();
+  const h1 = el.addComponent({ type: 'lamp' });
+  const h2 = el.addComponent({ type: 'lamp' });
+  assert.notEqual(h1.label, h2.label, 'auto-placed components receive unique labels');
 });

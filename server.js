@@ -14,7 +14,12 @@ import { createApi, CIRCUITS_DIR } from './sim/api.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.join(__dirname, 'app');
 const SIM_DIR = path.join(__dirname, 'sim');
-const MCP_SCRIPT = path.join(__dirname, 'mcp', 'server.mjs');
+const rawMcpScript = path.join(__dirname, 'mcp', 'server.mjs');
+let defaultMcpScript = rawMcpScript;
+try { defaultMcpScript = fs.realpathSync(rawMcpScript); } catch { /* keep raw path if not yet present */ }
+const DEFAULT_MCP_SCRIPT = process.env.VOLTLAB_MCP_SCRIPT
+  ? path.resolve(process.env.VOLTLAB_MCP_SCRIPT)
+  : defaultMcpScript;
 // default location for exported reports/videos. Override with VOLTLAB_EXPORTS_DIR
 // (packaged builds pass their own via createHost options instead).
 const DEFAULT_EXPORTS_DIR = process.env.VOLTLAB_EXPORTS_DIR || path.join(__dirname, 'exports');
@@ -55,7 +60,15 @@ const MIME = {
   '.ico': 'image/x-icon'
 };
 
-export async function createHost({ port = 8123, host = '127.0.0.1', exportsDir = DEFAULT_EXPORTS_DIR, circuitsDir, userCircuitsDir } = {}) {
+export async function createHost({
+  port = 8123,
+  host = '127.0.0.1',
+  exportsDir = DEFAULT_EXPORTS_DIR,
+  circuitsDir,
+  userCircuitsDir,
+  mcpScript
+} = {}) {
+  const MCP_SCRIPT = mcpScript ? path.resolve(mcpScript) : DEFAULT_MCP_SCRIPT;
   const api = createApi({ circuitsDir, userCircuitsDir });
   // Exports must land somewhere writable. Packaged installs are read-only at
   // runtime (AppImage squashfs, Program Files, /Applications on locked-down
@@ -261,7 +274,8 @@ export async function createHost({ port = 8123, host = '127.0.0.1', exportsDir =
   return {
     server, api, port: addr.port, url: `http://${host}:${addr.port}`, broadcast, stop,
     registerExportHandler: (kind, fn) => extraHandlers.set(kind, fn),
-    exportsDir: EXPORTS
+    exportsDir: EXPORTS,
+    mcpScript: MCP_SCRIPT
   };
 }
 

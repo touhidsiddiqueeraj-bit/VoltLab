@@ -110,6 +110,23 @@ upload the artifact back to `POST /api/export/*`).
   `--screenshot=out.png` loads the demo, captures and exits.
 - Packaged Electron binaries have `argv = [binary, ...flags]` (no appDir), so CLI-flag
   parsing must slice `app.isPackaged ? 1 : 2`.
+- Packaged installs resolve `mcp/server.mjs` by staging an up-to-date copy into writable
+  `userData` (`userData/mcp/server.mjs`) so ephemeral AppImage / Portable mount paths do not
+  break saved MCP client configs. Source checkouts resolve `<install>/mcp/server.mjs` (or
+  `VOLTLAB_MCP_SCRIPT` when set).
+
+## CI/CD & Electron build worker
+
+Desktop compilation and packaging run in GitHub Actions rather than locally:
+
+- `.github/workflows/ci.yml` validates syntax (`npm run check:syntax`), `docs/demo/` sync,
+  offline bundle assembly, and the full 70-test suite across Node 18/20/22, then calls the
+  reusable worker in `unpackaged` mode (`--dir` verification + Linux `xvfb-run --smoke`).
+- `.github/workflows/electron-worker.yml` runs the `ubuntu-latest`, `windows-latest`, and
+  `macos-latest` GitHub-hosted runner matrix using `npm ci` + `npm run ci:build`.
+- `.github/workflows/release.yml` invokes the worker in `installers` mode on `v*` tags or
+  manual dispatch, bundles `VoltLab-offline-*.tar.gz`, generates `SHA256SUMS.txt`, and
+  publishes them to the GitHub Release.
 
 ## Known constraints / sharp edges
 

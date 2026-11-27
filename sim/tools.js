@@ -94,8 +94,12 @@ export const TOOLS = [
   },
   {
     name: 'set_floor',
-    description: 'Register a car call on a floor selector (floorselector): closes COM-<floor> in the control circuit. Floor 0 cancels the call.',
-    inputSchema: obj({ id: s('floorselector id'), floor: n('floor number, 0 to cancel') }, ['id', 'floor'])
+    description: 'Register or toggle a car call on a floor selector (floorselector): closes COM-<floor> in the control circuit. Floor 0 clears calls.',
+    inputSchema: obj({
+      id: s('floorselector id'),
+      floor: n('floor number, 0 to cancel all'),
+      toggle: b('if true, toggle just this floor call without clearing other active car calls')
+    }, ['id', 'floor'])
   },
   {
     name: 'set_position',
@@ -104,8 +108,8 @@ export const TOOLS = [
   },
   {
     name: 'set_param',
-    description: 'Set a device parameter, e.g. motor3 flc/load, overload flc/trip_class, timer_on delay, fuse rating.',
-    inputSchema: obj({ id: s('component id'), param: s('parameter name'), value: n('numeric value') }, ['id', 'param', 'value'])
+    description: 'Set a device parameter, e.g. motor3 flc/load, overload flc/trip_class, timer_on delay, fuse rating, or id bindings like brake.motor / cam10.motor.',
+    inputSchema: obj({ id: s('component id'), param: s('parameter name'), value: { description: 'numeric value or component id string (for id-typed params)' } }, ['id', 'param', 'value'])
   },
   {
     name: 'inject_fault',
@@ -283,8 +287,8 @@ export function createDispatcher({ engine, circuits }) {
         const c = e.components.get(args.id);
         if (!c) throw new Error(`no component "${args.id}"`);
         if (c.type !== 'floorselector') throw new Error(`"${args.id}" is a ${c.type}, not a floor selector`);
-        e.setSelector(args.id, args.floor);
-        return { id: args.id, floor: c.state.floor };
+        e.setSelector(args.id, args.floor, { toggle: !!args.toggle });
+        return { id: args.id, floor: c.state.floor, calls: c.state.calls || [] };
       }
 
       case 'set_position':

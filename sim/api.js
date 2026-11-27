@@ -32,7 +32,7 @@ export function createApi({ circuitsDir = CIRCUITS_DIR, userCircuitsDir } = {}) 
           }
         } catch { /* dir may not exist yet */ }
       }
-      return [...names];
+      return [...names].sort();
     },
     load(name) {
       if (userCircuitsDir) {
